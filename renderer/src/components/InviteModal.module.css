@@ -1,0 +1,16 @@
+/* 받은 초대 모달(feat/lobby-invite): 대화 영역(입력창 제외)을 덮는 배경 + 가운데 카드. 드로어·참여자 모달(7) 위.
+   배경색·카드 모양은 닉네임 변경 모달과 같다 */
+.backdrop{position:absolute;inset:0;z-index:8;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.45)}
+/* 위아래 여백 24·20(사용자 결정 2026-12-01 — 20·16에서 +4) */
+.card{width:min(260px,100%);display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px 20px;
+  background:var(--surface);border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.3);text-align:center}
+/* 초대한 사람 아바타: 참여자 목록과 같은 파스텔 칸 + 프로필 틀, 한 단계 크게 */
+.av{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;overflow:hidden;margin-bottom:6px;--sil-color:#1b1b22}
+.title{margin:0;font-size:14.5px;color:var(--fg);line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
+.title strong{font-weight:700}
+.count{margin:0;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.actions{display:flex;gap:8px;width:100%;margin-top:10px}
+.actions button{flex:1;height:36px;border:0;border-radius:10px;background:var(--line);color:var(--fg);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.actions button:hover{background:color-mix(in srgb, var(--fg) 16%, var(--surface))}
+.actions .join{background:var(--accent);color:var(--accent-fg)}
+.actions .join:hover{background:color-mix(in srgb, var(--accent) 88%, var(--fg))}

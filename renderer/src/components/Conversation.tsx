@@ -7,6 +7,7 @@ import ParticipantModal from './ParticipantModal';
 import PlaylistModal from './PlaylistModal';
 import WantedPoster from './WantedPoster';
 import PraiseStamp from './PraiseStamp';
+import InviteModal from './InviteModal';
 import styles from './Conversation.module.css';
 
 // 대화 영역. 드로어·참여자 모달·스크림은 이 범위 안에만 겹쳐 입력창을 가리지 않는다.
@@ -26,6 +27,8 @@ export default function Conversation({ reactions }: { reactions: Stack }) {
       <ParticipantModal />
       {/* 플리 목록·삭제(D-053): 참여자 모달과 같은 자리 */}
       <PlaylistModal />
+      {/* 받은 초대(feat/lobby-invite): 대화 영역 가운데, 드로어·모달 위 */}
+      <InviteModal />
     </div>
   );
 }

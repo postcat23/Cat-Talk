@@ -38,6 +38,8 @@ const ERROR_TEXT: Record<string, string> = {
 
 // 드로어 차단 목록(D-033). 문구는 업스트림 원본 UI(ui/index.html·app.js)의 것
 export const NO_BLOCKED_USERS = '차단한 사용자가 없습니다.';
+// 친구 목록(feat/lobby-invite 2인 실측 베타): 온라인인 Steam 친구가 없을 때(차단 목록 빈 문구와 같은 꼴)
+export const NO_FRIENDS = '온라인인 친구가 없습니다.';
 export const BLOCKS_UNAVAILABLE = '차단 목록을 확인할 수 없어 상대 대화를 보류합니다. 연결 상태 새로고침 후 다시 확인해 주세요.';
 
 // 경고를 끈 채 '@이름 경고!'를 입력했을 때(사용자 결정: 보내지 않고 안내, 글은 입력창에 남긴다)

@@ -31,6 +31,15 @@ contextBridge.exposeInMainWorld('catTalk', {
     openPreview: () => ipcRenderer.invoke('report:open-preview'),
     submit: (args) => ipcRenderer.invoke('report:submit', args),
   },
+  // 받은 초대 '받음'(보안 수정 2026-12-03): 창이 실제로 보이는지(최소화·숨김·화면 잠금이 아님). get은 지금 값, onChange는 바뀔 때
+  windowShown: {
+    get: () => ipcRenderer.invoke('window:shown'),
+    onChange: (cb) => {
+      const listener = (_e, shown) => cb(shown === true);
+      ipcRenderer.on('window:shown', listener);
+      return () => ipcRenderer.removeListener('window:shown', listener);
+    },
+  },
   // 트레이 '열기/펼치기'·두 번째 실행 시 접힌 패널을 펼친다. 해제 함수를 돌려준다.
   onExpand: (cb) => {
     const listener = () => cb();

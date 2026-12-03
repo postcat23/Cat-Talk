@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeImage, net, Notification, screen, shell, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeImage, net, Notification, powerMonitor, screen, shell, Tray, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
@@ -157,6 +157,8 @@ function startSidecar() {
       if (msg.event === 'hidden_ids') { chest.setHidden(msg.ids).catch(() => {}); continue; }
       // 호환 상태(②): 모르는 연결 지문이 있으면 원격 매니페스트를 즉시·백오프로 받는다
       if (msg.event === 'compat_status') { if (compat) compat.status(msg); continue; }
+      // 입장 열기(feat/lobby-invite 2인 실측 베타): worker가 사전 점검을 기록한 뒤 보낸 steam://joinlobby URL. 형식을 다시 확인하고 연다
+      if (msg.event === 'open_join') { openJoinLobby(msg.uri); continue; }
       const p = settle(msg.id);
       if (p) p.resolve(JSON.stringify(msg.result));
     }
@@ -268,6 +270,18 @@ function publishDisplays() {
 function keepOnTop() {
   if (win && !win.isDestroyed()) win.setAlwaysOnTop(true, TOPMOST_LEVEL);
   floating.raise();
+}
+
+// 받은 초대 '받음'(보안 수정 2026-12-03, 사용자 지시): 창이 실제로 화면에 보이는지 — 최소화·숨김(트레이)·화면 잠금이 아니고,
+// 항상 위이거나 포커스가 있음. 이 창은 backgroundThrottling을 꺼 두어 최소화·숨김에도 렌더러의 document.visibilityState가
+// 'visible'로 남는다(Electron 문서 'Page visibility') — 그래서 main이 알려 준다. 모니터 꺼짐·다른 가상 데스크톱은 알 수 없다.
+let screenLocked = false;
+function windowShown() {
+  return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !screenLocked
+    && (win.isAlwaysOnTop() || win.isFocused());
+}
+function publishWindowShown() {
+  if (win && !win.isDestroyed()) win.webContents.send('window:shown', windowShown());
 }
 
 const identifier = displays.createIdentifier({ BrowserWindow, screen, level: IDENTIFY_LEVEL });
@@ -399,6 +413,8 @@ function createWindow() {
   keepOnTop();
   win.on('restore', keepOnTop);
   win.on('show', keepOnTop);
+  // keepOnTop 다음에 등록한다(복원·표시 때 항상 위를 다시 건 뒤의 값을 알린다)
+  for (const event of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'always-on-top-changed']) win.on(event, publishWindowShown);
   win.on('closed', identifier.close);   // 식별 오버레이가 떠 있는 채로 끄면 같이 닫는다(남은 창이 종료를 늦추지 않게)
   // 플로팅 아바타: 렌더러의 window.open은 이 팝업(about:blank, 이름 floating.NAME)만 허용한다(그 밖의 새 창은 막는다).
   // 메인창이 닫히면 같이 닫고(남으면 window-all-closed가 오지 않아 앱이 끝나지 않는다), 메인 렌더러가 다시 로드되면 닫는다 —
@@ -438,9 +454,21 @@ async function openSteamLink(payloadString, link) {
   return JSON.stringify({ ok: true });
 }
 
+// 친구 로비 입장(feat/lobby-invite 2인 실측 베타): 사이드카 알림 open_join의 URL만 연다. 게임이 지금 로비를 나가고 그 로비로 옮긴다
+const JOIN_LOBBY = /^steam:\/\/joinlobby\/3419430\/[0-9]{17,20}\/[0-9]{17,20}$/;
+function openJoinLobby(uri) {
+  if (typeof uri !== 'string' || !JOIN_LOBBY.test(uri)) { log.main('join_open', { ok: false, reason: 'format' }); return; }
+  shell.openExternal(uri).then(() => log.main('join_open', { ok: true }), (e) => log.main('join_open', { ok: false, reason: e.name }));
+}
+
+ipcMain.handle('window:shown', () => windowShown());
+
 ipcMain.handle('bridge-request', async (_e, payloadString) => {
   try {
-    const link = STEAM_LINKS.get(JSON.parse(payloadString).action);
+    const action = JSON.parse(payloadString).action;
+    // 창이 보이지 않는 동안(최소화·숨김·잠금)의 초대 '보임' 알림은 사이드카로 넘기지 않는다 — 렌더러 판정 뒤의 마지막 관문
+    if (action === 'invite_seen' && !windowShown()) return JSON.stringify({ ok: true });
+    const link = STEAM_LINKS.get(action);
     if (link) return await openSteamLink(payloadString, link);
     return await sidecarRequest(payloadString);
   }
@@ -574,6 +602,9 @@ app.whenReady().then(() => {
   logMetrics();
   setInterval(logMetrics, METRICS_MS).unref?.();
   startSidecar(); createWindow();
+  // 화면 잠금(Win+L) 중에는 창이 보이지 않는 것으로 본다(받은 초대 '받음' 판정, 보안 수정 2026-12-03)
+  powerMonitor.on('lock-screen', () => { screenLocked = true; publishWindowShown(); });
+  powerMonitor.on('unlock-screen', () => { screenLocked = false; publishWindowShown(); });
   updater.start();
   if (compat) compat.start();   // 원격 호환성 매니페스트: 시작 때 1회 + 6시간마다(net.fetch는 ready 뒤에만 쓸 수 있다)
   // 해상도·배율·작업표시줄·배치 변화와 디스플레이 추가: 현재 디스플레이 기준으로 재도크(창은 그 자리)하고 드로어 버튼을 갱신한다.

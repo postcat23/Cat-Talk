@@ -8,6 +8,7 @@ import {
   type PlaylistEntry, type WantedEvent, type WantedResult,
 } from '../chat/model';
 import { CARD_MS, MAX_ENTRIES, PL_EXISTS, PL_FULL } from '../chat/playlist';
+import type { Friend, IncomingInvite } from '../chat/friends';
 import { admitEvents, finishEvent } from '../chat/playQueue';
 import { admitEvent, matchEvent, type EventPlay } from '../chat/events';
 import { takeArrivals, type ArrivalTracker } from '../chat/arrivals';
@@ -64,6 +65,17 @@ export interface Chat {
   incoming: number | undefined;
   // 플로팅 아바타(1.0.10): 대화 목록에 보이는 마지막 채팅의 발화자(본인 포함, own). 대화가 없으면 null(실루엣). 검색 중에도 갱신된다
   lastSpeaker: (Participant & { own: boolean }) | null;
+  // 게임 기본 고양이(아바타 준비 전·브라우저 dev면 undefined → 실루엣). 로비 밖이라 스킨을 모르는 친구 목록·초대 모달이 쓴다
+  defaultAvatar: string | undefined;
+  // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타, chat/friends.ts). 요청이 접수되면 true — 결과(응답 대기·입장)는 다음 view로 온다
+  friends: Friend[];
+  invites: IncomingInvite[];
+  inviteFriend(id: string): Promise<boolean>;
+  joinFriend(id: string): Promise<boolean>;
+  answerInvite(nonce: string, answer: 'accept' | 'decline'): Promise<boolean>;
+  dismissInvite(nonce: string): void;   // Esc로 닫음: 응답을 보내지 않는다(보낸 쪽은 만료로 풀린다). worker는 초대를 잊는다
+  // 받은 초대 모달이 실제로 1초 넘게 보였다(InviteModal). 이때만 worker가 보낸 쪽에 '받음'을 보낸다(보안 수정 2026-12-03)
+  seenInvite(nonce: string): void;
   restoredDraft: RestoredDraft | null;
   query: string;
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
@@ -732,6 +744,27 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   const playlistRemove = useCallback((id: string) => playlistWrite('playlist_remove', id), [playlistWrite]);
   const showRandom = useCallback((id: string) => pushPlaylistCard({ key: `random:${Date.now()}:${id}`, kind: 'random', video: id }), [pushPlaylistCard]);
 
+  // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타). 사이드카가 검증해 worker로 넘긴다. 거절(연결이 바뀌는 중 등)은 공용 안내
+  const friends = useMemo(() => shown?.friends ?? [], [shown]);
+  const invites = useMemo(() => shown?.invites ?? [], [shown]);
+  const inviteRequest = useCallback(async (action: 'friend_invite' | 'friend_join' | 'invite_answer', args: Record<string, unknown>) => {
+    try {
+      await rpc(action, args);
+      void poll();
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    }
+  }, [poll, showError]);
+  const inviteFriend = useCallback((id: string) => inviteRequest('friend_invite', { to: id }), [inviteRequest]);
+  const joinFriend = useCallback((id: string) => inviteRequest('friend_join', { friend: id }), [inviteRequest]);
+  const answerInvite = useCallback((nonce: string, answer: 'accept' | 'decline') => inviteRequest('invite_answer', { nonce, answer }),
+    [inviteRequest]);
+  const dismissInvite = useCallback((nonce: string) => { rpc('invite_dismiss', { nonce }).catch(() => {}); }, []);
+  // 실패는 그대로 둔다 — '받음'이 안 나가는 쪽이 안전하다(사용자의 [참가]·[거절]은 따로 간다)
+  const seenInvite = useCallback((nonce: string) => { rpc('invite_seen', { nonce }).catch(() => {}); }, []);
+
   return {
     items, participants, me, nicknames, blockedUsers, query, live, focus, newest, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
     warn, wanted, dismissWanted, praise, praised, dismissPraised, event, eventStarted, dismissEvent,
@@ -745,6 +778,8 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     degraded: shown?.degraded ?? [],
     incoming: shown?.incoming_count,
     lastSpeaker,
+    defaultAvatar: placeholder,
+    friends, invites, inviteFriend, joinFriend, answerInvite, dismissInvite, seenInvite,
   };
 }
 

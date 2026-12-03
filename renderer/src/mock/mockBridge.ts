@@ -200,6 +200,8 @@ function dispatch(args: Record<string, unknown>) {
     case 'praised_display': return { ok: true };
     case 'playlist_add': return playlistWrite(true, args);
     case 'playlist_remove': return playlistWrite(false, args);
+    // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타): 브라우저 dev에는 Steam 친구가 없어 접수만 한다(목록은 비어 있다)
+    case 'friend_invite': case 'friend_join': case 'invite_answer': case 'invite_dismiss': case 'invite_seen': return { ok: true };
     default: return { error: 'not_wired' };
   }
 }

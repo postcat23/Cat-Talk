@@ -1,5 +1,6 @@
 // view 응답(docs/ipc-contract.md §3)과 그것을 UI 값으로 바꾸는 순수 변환.
 import type { Settings, Theme } from '../state/UiContext';
+import type { Friend, IncomingInvite } from './friends';
 
 export type ConnState = 'good' | 'off' | 'nolobby' | 'checking';
 
@@ -145,6 +146,10 @@ export interface ViewResponse {
   playlist_mine?: string[];
   playlist_added?: PlaylistAdded[];
   playlist_failed?: string[];
+  // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타). friends = 온라인인 Steam 친구(차단 제외, 캣톡 ON 먼저·이름순),
+  // invites = 답하지 않은 받은 초대(먼저 온 것부터). 연결 전·차단 목록을 못 읽은 회차는 빈 목록이다
+  friends?: Friend[];
+  invites?: IncomingInvite[];
 }
 
 // 표시 이름: 닉네임 덮어쓰기가 있으면 그 값, 없거나 비었으면 base(Steam 이름)
@@ -153,7 +158,7 @@ export const displayName = (uid: string, base: string, nicks?: Record<string, st
 // view에 색 정보가 없어 uid 해시로 목업 팔레트에서 고른다. 같은 uid는 항상 같은 색.
 const PALETTE = ['#f2c0a0', '#ffe08a', '#b7e0ff', '#ffc2d1', '#d8c0ff', '#c8f0c8', '#cfd6ff', '#ffd27d', '#ffd0b0', '#ccffee', '#ffccdd'];
 
-function paletteColor(uid: string) {
+export function paletteColor(uid: string) {
   let hash = 0;
   for (const c of uid) hash = (hash * 31 + c.charCodeAt(0)) % 2147483647;
   return PALETTE[hash % PALETTE.length];
