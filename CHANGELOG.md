@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+### Added
+
+- `sidecar` — 캣톡 초대·입장 worker 글루: 내 Steam 리치 프레즌스에 캣톡 키(`cattalk` = `v1|서버시각`, 10초마다 갱신, 30초 넘게 안 고쳐지면 OFF로 봄)를 쓰고, 온라인인 Steam 친구를 2초마다 읽어 대화 조회(view)에 친구 목록(`friends` — 캣톡 ON/OFF·같은 로비·참가 가능·응답 대기)과 받은 초대(`invites`)를 실음(앱·Steam에서 차단한 사람은 빼고, 그 사람의 초대는 응답 없이 버림). 초대는 Steam P2P로 친구에게만 보내고 10초 안에 답이 없으면 만료, 수락하면 입장 URL(steam://joinlobby)을 main에 넘김. 화면에 아무것도 띄우지 않는 메시지로 캣톡 실행 여부를 알아내지 못하게 만료·형식 오류 초대·모르는 메시지에는 응답 없이 세션을 닫고, '받음'은 렌더러가 초대 모달을 1초 넘게 보여 준 뒤(`invite_seen`)에만 보냄. 내가 Steam에서 숨김·오프라인이거나 봉고캣을 '비공개'로 표시했으면 친구의 세션도 수락하지 않음(Steam 내부 설정 파일·내 게임 보고로 판단하고 못 읽으면 수락, 프로필 '게임 세부 정보' 비공개는 감지하지 못함). 진단 로그에는 계정·로비 ID 대신 8자리 가명만 남김(솔트는 로그 폴더 밖 `log-salt.txt`)
+
 ## [1.0.10] - 2026-11-24
 
 ### Added
