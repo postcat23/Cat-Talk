@@ -73,8 +73,7 @@ export default function MessageList() {
     loadNearEdge(el);
   }
 
-  // 숏컷의 안 읽은 수(사용자 결정 2026-12-07): 작업표시줄 배지처럼 빨간 원·흰 숫자·99+. 알약은 오른쪽 끝, ↓ 버튼은 오른쪽 위 모서리
-  const badge = behind > 0 ? <span className={styles.badge} data-badge="" aria-hidden="true">{badgeText(behind)}</span> : null;
+  // 숏컷의 안 읽은 수(사용자 결정 2026-12-07): 작업표시줄 배지처럼 빨간 원·흰 숫자·99+, 알약 오른쪽 끝
   const unread = behind > 0 ? ` (새 메시지 ${behind}개)` : '';
 
   return (
@@ -95,19 +94,16 @@ export default function MessageList() {
             onResend={!query && item.resendable ? () => void resend(item.id) : undefined} resendDisabled={cooldown.active} />;
         })}
       </div>
-      {!query && !live && (newest ? (
-        <button className={`${styles.toBottom} ${styles.preview}`} aria-label={`맨 아래로${unread}: ${newest.author.name} ${newest.text}`} onClick={() => setLive(true)}>
+      {/* '맨 아래로' 숏컷(사용자 명세·결정 2026-12-07): 모양은 최신 메시지 미리보기 알약 하나. 안 읽은 게 있으면 개수 배지가 붙고,
+          위로 올려 읽거나 검색 점프 뒤처럼 안 읽은 게 없어도 개수 없이 보인다. 맨 아래로 따라잡으면(LIVE) 숨긴다. 누르면 최신으로 */}
+      {!query && !live && newest && (
+        <button className={styles.toBottom} aria-label={`맨 아래로${unread}: ${newest.author.name} ${newest.text}`} onClick={() => setLive(true)}>
           <span className={newest.author.avatar ? `${styles.pcat} ${styles.stand}` : styles.pcat}><Cat src={newest.author.avatar} framing="sprite" /></span>
           <span className={styles.pname}>{newest.author.name}</span>
           <span className={styles.pbody}>{newest.text}</span>
-          {badge}
+          {behind > 0 && <span className={styles.badge} data-badge="" aria-hidden="true">{badgeText(behind)}</span>}
         </button>
-      ) : (
-        <button className={styles.toBottom} aria-label={`맨 아래로${unread}`} onClick={() => setLive(true)}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          {badge}
-        </button>
-      ))}
+      )}
     </>
   );
 }

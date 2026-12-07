@@ -69,7 +69,8 @@ export interface Chat {
   query: string;
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
   focus: Focus | null;
-  newest: ChatMessage | null;   // HISTORY 창 밖의 가장 최신 메시지. 없거나 LIVE·검색 중이면 null
+  // HISTORY 중 이 로비의 가장 최신 메시지('맨 아래로' 숏컷 알약 미리보기 — 창에 불러왔는지와 무관, 사용자 명세 2026-12-07). LIVE·검색 중이면 null
+  newest: ChatMessage | null;
   behind: number;   // 따라가기를 멈춘 뒤 받은 타인 메시지 수('맨 아래로' 숏컷 배지, chat/behind.ts). LIVE·검색 중이면 0
   byId(uid: string): Participant | undefined;
   setQuery(query: string): void;
@@ -410,6 +411,8 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     version.current++;   // 이전 모드로 보낸 폴링 응답이 창을 건드리지 않게 한다
     signature.current = '';
     if (next) { liveLimit.current = PAGE_SIZE; setLatest(null); void poll(); }
+    // 따라가기를 멈추면 LIVE 창의 마지막 메시지가 곧 최신이다 — 다음 폴링(최대 0.6초)을 기다리지 않고 숏컷 알약을 바로 띄운다
+    else setLatest(timelineRef.current.messages.filter((m) => !isPresence(m)).at(-1) ?? null);
   }, [poll]);
   useEffect(() => { resetLive.current = () => setLive(true); }, [setLive]);
 
@@ -665,11 +668,13 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     if (!source) return [];
     return toChatItems({ ...source, messages: (query && results) || timeline.messages }, avatarOf, authorAvatars);
   }, [shown, view, query, results, live, timeline, avatarOf, authorAvatars]);
+  // 숏컷 모양은 안 읽음 유무로만 정한다(사용자 명세 2026-12-07 '최근 메시지 숏컷 일관화'): 최신 메시지가 창에 불러와졌는지로 갈리면
+  // 아래를 이어 붙일 때·새 글이 올 때마다 알약과 ↓가 번갈아 깜빡였다. 그래서 창과 무관하게 HISTORY면 늘 최신 메시지를 미리 보인다
   const newest = useMemo(() => {
-    if (live || query || !view || !latest || timeline.messages.some((m) => m.id === latest.id)) return null;
+    if (live || query || !view || !latest) return null;
     const [item] = toChatItems({ ...view, messages: [latest] }, avatarOf, authorAvatars);
     return item.kind === 'msg' ? item : null;
-  }, [live, query, view, latest, timeline, avatarOf, authorAvatars]);
+  }, [live, query, view, latest, avatarOf, authorAvatars]);
   // 숏컷 배지: 따라가기를 멈춘 순간의 incoming_count가 기준선(그 view의 메시지까지는 창에 있다). view는 마지막으로 받은 것
   const [behindState, setBehindState] = useState<Behind | null>(null);
   const incoming = view?.incoming_count;
