@@ -294,7 +294,7 @@ Cat-Talk main 추가 코드: `steam_trade_failed`(교환 요청 URI 형식 재�
 worker 글루 `sidecar/steam_invite.py`(업스트림 `Steam`·`LiveConnection` 서브클래스, 읽기 전용 실행에서는 끼우지 않음), 사이드카 `sidecar/invite_view.py`·`server.py`, main `electron/main.js`, 렌더러 `FriendList`·`InviteModal`·`hooks/useWindowShown.ts`. 시험은 `tools/invite/test_invite.py`(가짜 Steam 두 대). 렌더러 요청은 §2, view 필드는 §3, worker 이벤트·명령은 §6.
 
 - **캣톡 키(내 리치 프레즌스)**: `cattalk` = `v1|<Steam 서버 시각(초)>`. 10초마다 고치고(`HEARTBEAT`), 게임이 로비를 나가며 `ClearRichPresence`로 지우면 곧바로 다시 쓴다(쓰기 간격 최소 1초). 앱·게임 종료 때 지우고, 연결이 흔들려 같은 프로세스에서 Steam을 다시 초기화할 때는 둔다. 강제 종료로 남은 값은 읽는 쪽이 걸러 낸다. 읽는 쪽(`classify`)은 둘째 칸까지만 본다 — 서버 시각과 30초(`STALE`) 안이면 `on`, 넘었거나 모르는 형식이면 `stale`, 없으면 `off`. 셋째 칸(순번)이 있는 beta.7 형식도 읽는다(순번은 캣톡을 켠 시각을 드러내 2026-12-03에 뺐다).
-- **친구 스캔**: 2초마다 `GetFriendCount(k_EFriendFlagImmediate)` 친구 중 페르소나가 오프라인이 아니거나 봉고캣 실행 중인 친구만. 캣톡 키는 모든 행에서 읽고, 로비(`steam_player_group` → `connect` → GameInfo 로비)는 Steam이 봉고캣 실행 중으로 알려 준 친구에서만 읽는다(`steam_player_group`은 Steam 공용 키라 다른 게임 값일 수 있다). Steam에서 게임 활동을 숨긴 친구는 목록에 나오지만 캣톡 키가 보이지 않아 `off`다.
+- **친구 스캔**: 2초마다 `GetFriendCount(k_EFriendFlagImmediate)` 친구 중 페르소나가 오프라인이 아니거나 봉고캣 실행 중인 친구만. 캣톡 키는 모든 행에서 읽고, 로비(`steam_player_group` → `connect`)는 Steam이 봉고캣 실행 중으로 알려 준 친구 또는 캣톡 키가 보이는 친구에서 읽는다 — 봉고캣을 다른 게임과 같이 켜 두면 Steam은 다른 게임을 현재 게임으로 알려 주지만, 캣톡 키는 봉고캣 앱으로만 쓰므로 그 리치 프레즌스는 봉고캣 것이다(1.1.0 핫픽스, 2026-12-07). 키가 안 보이는 다른 게임 친구는 읽지 않는다(`steam_player_group`은 Steam 공용 키라 다른 게임 값일 수 있다). GameInfo 로비는 Steam이 봉고캣으로 알려 준 친구에서만 쓴다. 기록 `invite_friend_seen`·`invite_friend_lobby`의 `via` = `game`(Steam이 봉고캣으로 알림)·`key`(캣톡 키로 앎)·`-`(로비 없음). Steam에서 게임 활동을 숨긴 친구는 목록에 나오지만 캣톡 키가 보이지 않아 `off`다.
 - **P2P 메시지**(`SteamNetworkingMessages`, 채널 7, Reliable | AutoRestartBrokenSession, JSON 512바이트 이하):
 
   | `t` | 필드 | 보내는 때 |

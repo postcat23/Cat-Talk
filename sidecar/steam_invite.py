@@ -396,8 +396,12 @@ class InviteAgent:
         AnyOnline: 페르소나가 오프라인이 아님)과 같다. 그래서 Steam에서 게임 활동을 숨긴 친구도 들어간다(그 친구의 캣톡 키는 보이지
         않아 OFF로 나온다).
         - 캣톡 키: 모든 행에서 읽는다. 캣톡만 쓰는 키라 다른 게임 값과 섞이지 않는다.
-        - 로비: Steam이 봉고캣 실행 중으로 알려 준 친구에서만 읽는다. steam_player_group은 여러 게임이 쓰는 Steam 공용 키이고,
-          GameInfo 로비도 다른 게임의 로비일 수 있기 때문이다."""
+        - 로비(RP steam_player_group → connect): Steam이 봉고캣 실행 중으로 알려 준 친구, 또는 캣톡 키가 보이는 친구에서 읽는다.
+          봉고캣을 다른 게임(예: 미니 코지 룸)과 같이 켜 두면 Steam은 다른 게임을 '현재 게임'으로 알려 주지만, 그 친구의 RP에 캣톡 키가
+          있으면 그 RP는 봉고캣 것이다(캣톡 키는 봉고캣 앱으로만 쓴다 — 실측: 키 4개 = 봉고캣 3개 + 캣톡). 사용자 결정 2026-12-07(1.1.0 핫픽스).
+          키가 안 보이는 다른 게임 친구는 읽지 않는다(steam_player_group은 여러 게임이 쓰는 Steam 공용 키다).
+        - GameInfo 로비: Steam이 봉고캣으로 알려 준 친구에서만(Steam이 알려 준 '현재 게임'의 로비라 다른 게임 것일 수 있다).
+        - [참가]는 입장 전 확인(로비 데이터 요청 — 닫힘·정원·강퇴)을 거치므로 값이 틀려도 엉뚱한 곳으로 옮기지 않는다."""
         seen = {}
         for uid in steam.invite_friend_ids():
             app, game_lobby = steam.reported_game(uid)
@@ -407,13 +411,15 @@ class InviteAgent:
                 continue
             value = steam.invite_rp(uid, KEY)
             status, age = classify(value, srv)
-            lobby = "0"
-            if playing:
+            lobby, via = "0", "-"
+            if playing or value:
                 lobby = parse_presence(steam.invite_rp(uid, "steam_player_group"))
                 if lobby == "0":
                     lobby = parse_presence(steam.invite_rp(uid, "connect"))
-                if lobby == "0" and game_lobby.isdigit() and is_lobby_id(int(game_lobby)):
+                if lobby == "0" and playing and game_lobby.isdigit() and is_lobby_id(int(game_lobby)):
                     lobby = game_lobby
+                if lobby != "0":
+                    via = "game" if playing else "key"   # key = 다른 게임이 잡혀 있지만 캣톡 키로 봉고캣 RP임을 안 경우
             row = {"id": str(uid), "name": steam.invite_name(uid), "status": status, "lobby": lobby if lobby != "0" else ""}
             seen[uid] = row
             before = self.friends.get(uid)
@@ -421,15 +427,17 @@ class InviteAgent:
                 requested = steam.invite_request_rp(uid)
                 # game: bongo = Steam이 봉고캣 실행 중으로 알려 줌, other = 다른 게임(게임 이름·ID는 남기지 않는다), none = 게임 정보 없음
                 # (게임을 안 하거나 활동을 숨김 — API로는 구분되지 않는다)
-                self.log("friend_seen", friend=alias(uid), status=status, age_s=age, lobby=alias(row["lobby"]),
+                self.log("friend_seen", friend=alias(uid), status=status, age_s=age, lobby=alias(row["lobby"]), via=via,
                          game="bongo" if playing else "other" if app else "none", persona=persona,
                          gameinfo_lobby=alias(game_lobby) if playing else "-", rp_keys=steam.invite_rp_count(uid),
                          rp_requested=requested)
-            elif before["status"] != status:
-                self.log("friend_status", friend=alias(uid), before=before["status"], after=status, age_s=age,
-                         persona=steam.invite_persona(uid))
-            elif before["lobby"] != row["lobby"]:
-                self.log("friend_lobby", friend=alias(uid), before=alias(before["lobby"]), after=alias(row["lobby"]))
+            else:
+                if before["status"] != status:
+                    self.log("friend_status", friend=alias(uid), before=before["status"], after=status, age_s=age,
+                             persona=steam.invite_persona(uid))
+                # 캣톡 키가 켜지며 로비도 같이 보이게 되는 경우(via=key)가 있어 상태 변화와 따로 남긴다(1.1.0 핫픽스)
+                if before["lobby"] != row["lobby"]:
+                    self.log("friend_lobby", friend=alias(uid), before=alias(before["lobby"]), after=alias(row["lobby"]), via=via)
         for uid in set(self.friends) - set(seen):
             self.log("friend_gone", friend=alias(uid), before=self.friends[uid]["status"], persona=steam.invite_persona(uid))
         self.friends = seen
