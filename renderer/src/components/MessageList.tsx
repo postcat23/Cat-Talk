@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useUi } from '../state/UiContext';
 import { useChat, type Focus } from '../hooks/useChatView';
 import { badgeText } from '../chat/behind';
@@ -18,6 +18,8 @@ export default function MessageList() {
   const searching = useRef(false);
   const searchTop = useRef(0);   // 검색을 풀면 HISTORY는 보던 자리로 돌아간다
   const focused = useRef<Focus | null>(null);
+  // 지금 맨 아래인가(숏컷 표시 판단). 스크롤·창 변화 뒤에 잰다 — 접힘 고정처럼 따라가기만 멈추고 맨 아래에 있으면 숏컷을 띄우지 않는다
+  const [bottom, setBottom] = useState(true);
   const collapsed = useRef(overlays.collapsed);   // 접힘(가장자리 불러오기를 멈춘다). 아래 효과들보다 먼저 갱신한다
 
   const atBottom = (el: HTMLDivElement) => el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLOP;
@@ -62,6 +64,7 @@ export default function MessageList() {
     searching.current = Boolean(query);
     firstId.current = first;
     height.current = el.scrollHeight;
+    setBottom(atBottom(el));
     if (!query) loadNearEdge(el);
   }, [items, query, live, focus]);
 
@@ -69,6 +72,7 @@ export default function MessageList() {
     const el = scroll.current;
     if (!el || query) return;
     height.current = el.scrollHeight;
+    setBottom(atBottom(el));
     if (!atBottom(el)) setLive(false);
     loadNearEdge(el);
   }
@@ -95,8 +99,9 @@ export default function MessageList() {
         })}
       </div>
       {/* '맨 아래로' 숏컷(사용자 명세·결정 2026-12-07): 모양은 최신 메시지 미리보기 알약 하나. 안 읽은 게 있으면 개수 배지가 붙고,
-          위로 올려 읽거나 검색 점프 뒤처럼 안 읽은 게 없어도 개수 없이 보인다. 맨 아래로 따라잡으면(LIVE) 숨긴다. 누르면 최신으로 */}
-      {!query && !live && newest && (
+          위로 올려 읽거나 검색 점프 뒤처럼 안 읽은 게 없어도 개수 없이 보인다. 맨 아래로 따라잡으면(LIVE) 숨긴다. 누르면 최신으로.
+          안 읽은 게 없고 맨 아래면 숨긴다 — 접으면 따라가기만 멈추므로(맨 아래 그대로) 접는 순간 알약이 뜨던 문제(1.1.1 제보) */}
+      {!query && !live && newest && (behind > 0 || !bottom) && (
         <button className={styles.toBottom} aria-label={`맨 아래로${unread}: ${newest.author.name} ${newest.text}`} onClick={() => setLive(true)}>
           <span className={newest.author.avatar ? `${styles.pcat} ${styles.stand}` : styles.pcat}><Cat src={newest.author.avatar} framing="sprite" /></span>
           <span className={styles.pname}>{newest.author.name}</span>
