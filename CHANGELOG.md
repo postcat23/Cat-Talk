@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-07
+
 ### Fixed
 
 - `invite` — 봉고캣을 다른 게임(예: 미니 코지 룸)과 같이 켜 둔 친구에게 친구 목록 [참가]가 뜨지 않던 문제 수정: Steam이 다른 게임을 '플레이 중'으로 알려 줘도 그 친구의 캣톡 키가 보이면 친구 정보에서 봉고캣 로비를 읽음(캣톡을 쓰지 않으면서 다른 게임을 같이 켠 친구는 지금처럼 [참가]가 뜨지 않음)
