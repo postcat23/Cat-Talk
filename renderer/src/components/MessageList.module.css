@@ -18,3 +18,8 @@
 .stand{--sprite-w:28px;width:auto;height:auto;align-self:flex-end;margin-bottom:-5px;font-size:0;line-height:0;transform:scaleX(-1)}
 .pname{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:12.5px}
 .pbody{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+/* 안 읽은 수 배지(사용자 결정 2026-12-07): 작업표시줄 배지(electron/badge.js RED #e52f2f·흰 숫자·99+)와 같은 색을 테마와 무관하게 쓴다.
+   알약은 본문 뒤 오른쪽 끝(본문이 줄어든다), ↓ 버튼은 오른쪽 위 모서리에 걸친다. 크기는 스크린샷 확인 후 확정 */
+.badge{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#e52f2f;color:#fff;
+  display:inline-grid;place-items:center;font:700 11px/1 var(--mono);font-variant-numeric:tabular-nums}
+.toBottom:not(.preview) .badge{position:absolute;top:-7px;right:-9px;min-width:16px;height:16px;padding:0 4px;font-size:10px}

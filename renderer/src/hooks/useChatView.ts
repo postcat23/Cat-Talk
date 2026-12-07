@@ -11,6 +11,7 @@ import { CARD_MS, MAX_ENTRIES, PL_EXISTS, PL_FULL } from '../chat/playlist';
 import { admitEvents, finishEvent } from '../chat/playQueue';
 import { admitEvent, matchEvent, type EventPlay } from '../chat/events';
 import { takeArrivals, type ArrivalTracker } from '../chat/arrivals';
+import { trackBehind, type Behind } from '../chat/behind';
 import type { ReactionStack } from './useReactionStack';
 
 const POLL_MS = 600;   // D-007: push 없이 view 폴링으로 전체 상태를 재구성한다
@@ -69,6 +70,7 @@ export interface Chat {
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
   focus: Focus | null;
   newest: ChatMessage | null;   // HISTORY 창 밖의 가장 최신 메시지. 없거나 LIVE·검색 중이면 null
+  behind: number;   // 따라가기를 멈춘 뒤 받은 타인 메시지 수('맨 아래로' 숏컷 배지, chat/behind.ts). LIVE·검색 중이면 0
   byId(uid: string): Participant | undefined;
   setQuery(query: string): void;
   setLive(live: boolean): void;
@@ -412,7 +414,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   useEffect(() => { resetLive.current = () => setLive(true); }, [setLive]);
 
   // 접힘(채팅 접기·플로팅 아바타로 접기, 사용자 명세 2026-12-07): 접힌 동안은 읽는 중이 아니므로 따라가기를 멈추고 창을 고정한다 —
-  // 새 메시지가 와도 위치를 옮기지 않고, 쌓인 글은 '맨 아래로' 숏컷으로 간다. 로비가 바뀌어 LIVE로 돌아가도 접혀 있으면 다시 고정한다.
+  // 새 메시지가 와도 위치를 옮기지 않고, 쌓인 글은 '맨 아래로' 숏컷(+ 안 읽은 수)으로 간다. 로비가 바뀌어 LIVE로 돌아가도 접혀 있으면 다시 고정한다.
   // 레이아웃 효과라 접힌 직후 도착한 LIVE 폴링 응답이 창을 바꾸기 전에 멈춘다(setLive가 version을 올려 그 응답을 버린다).
   // 펼친 뒤 다시 따라갈지는 MessageList가 정한다(맨 아래이고 뒤에 새 글이 없을 때)
   useLayoutEffect(() => { if (overlays.collapsed && live) setLive(false); }, [overlays.collapsed, live, setLive]);
@@ -668,6 +670,11 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     const [item] = toChatItems({ ...view, messages: [latest] }, avatarOf, authorAvatars);
     return item.kind === 'msg' ? item : null;
   }, [live, query, view, latest, timeline, avatarOf, authorAvatars]);
+  // 숏컷 배지: 따라가기를 멈춘 순간의 incoming_count가 기준선(그 view의 메시지까지는 창에 있다). view는 마지막으로 받은 것
+  const [behindState, setBehindState] = useState<Behind | null>(null);
+  const incoming = view?.incoming_count;
+  useEffect(() => setBehindState((prev) => trackBehind(prev, live, incoming)), [live, incoming]);
+  const behind = live || query ? 0 : behindState?.count ?? 0;
   const participants = useMemo(
     // 앱에서 차단한 멤버는 목록·상단바 참여자 수에서 뺀다(D-033). view.participants에는 blocked 플래그와 함께 남아 있다
     () => Object.entries(shown?.participants ?? {}).filter(([, p]) => !p.blocked)
@@ -741,7 +748,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   const showRandom = useCallback((id: string) => pushPlaylistCard({ key: `random:${Date.now()}:${id}`, kind: 'random', video: id }), [pushPlaylistCard]);
 
   return {
-    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
+    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, behind, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
     warn, wanted, dismissWanted, praise, praised, dismissPraised, event, eventStarted, dismissEvent,
     playlist, playlistMine, playlistCards, playlistAdd, playlistRemove, showRandom,
     blocksReady: shown?.blocks_ready ?? true,
