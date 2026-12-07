@@ -9,12 +9,11 @@ const REPO = path.resolve(__dirname, '..', '..');
 const esbuild = require(require.resolve('esbuild', { paths: [REPO] }));
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'cattalk-invite-ui-'));
 esbuild.buildSync({
-  entryPoints: ['friends', 'messages', 'invitePreview'].map((m) => path.join(REPO, 'renderer', 'src', 'chat', `${m}.ts`)),
+  entryPoints: ['friends', 'messages'].map((m) => path.join(REPO, 'renderer', 'src', 'chat', `${m}.ts`)),
   bundle: true, platform: 'node', format: 'cjs', outdir: out, logLevel: 'error',
 });
 const fr = require(path.join(out, 'friends.js'));
 const msg = require(path.join(out, 'messages.js'));
-const pv = require(path.join(out, 'invitePreview.js'));
 fs.rmSync(out, { recursive: true, force: true });
 
 let failed = 0;
@@ -82,44 +81,6 @@ check('토스트가 없으면 묶음 없음', same(fr.toastBundles([]), []));
 // ── 입장 전 확인 실패 문구(사용자 결정 2026-12-07) ──
 check('확인 실패 문구 4종', msg.JOIN_FAILED.closed === '로비가 닫혔어요' && msg.JOIN_FAILED.full === '로비가 가득 찼어요'
   && msg.JOIN_FAILED.kicked === '이 로비에는 들어갈 수 없어요' && msg.JOIN_FAILED.unchecked === '로비를 확인하지 못했어요');
-
-// ── 초대 받기 미리보기(개발용, 사용자 지시·결정 2026-12-07) ──
-check('미리보기: -beta 빌드·브라우저 dev에서만', pv.previewEnabled('1.0.11-beta.10', false) && pv.previewEnabled(undefined, true)
-  && !pv.previewEnabled('1.0.11', false) && !pv.previewEnabled(undefined, false));
-check('미리보기: 버튼 5개(1건·병합·쌓기·만료·철회)', same(pv.PREVIEW_BUTTONS.map((b) => b.label), ['1건', '병합', '쌓기', '만료', '철회']));
-check('미리보기: 모두 10초', pv.PREVIEW_ENDS_MS === 10000);
-const P0 = 5_000_000;
-let ps = pv.previewAdd(pv.PREVIEW_EMPTY, 'merge', P0);
-let pcards = fr.inviteCards(ps.invites);
-check('미리보기 병합: 같은 로비 세 명 → 카드 하나 \'미리보기 1님 외 2명\'', pcards.length === 1 && pcards[0].inviters[0].name === '미리보기 1'
-  && fr.cardTitleRest(pcards[0]) === '님 외 2명이 초대를 보냈어요');
-ps = pv.previewAdd(ps, 'stack', P0 + 100);
-pcards = fr.inviteCards(ps.invites);
-check('미리보기 쌓기: 다른 로비 세 장이 병합 카드 아래에', pcards.length === 4 && pcards.slice(1).every((c) => fr.cardTitleRest(c) === '님이 초대했습니다'));
-check('미리보기 id: 실제 초대 번호·토스트 id(16진)와 겹치지 않음', ps.invites.every((i) => pv.isPreviewId(i.nonce) && !/^[0-9a-f]{8}$/.test(i.nonce))
-  && !pv.isPreviewId('5e55a002') && new Set(ps.invites.map((i) => i.nonce)).size === ps.invites.length);
-check('미리보기: 다음 끝날 시각 = 가장 먼저 더한 것 + 10초', pv.previewNextDue(ps) === P0 + 10000 && pv.previewNextDue(pv.PREVIEW_EMPTY) === null);
-check('미리보기: 10초 전에는 그대로(같은 객체)', pv.previewTick(ps, P0 + 9999) === ps);
-let after = pv.previewTick(ps, P0 + 10000);
-check('미리보기 만료: 병합 카드 세 초대가 함께 끝나면 토스트는 하나(마지막 초대자)', after.invites.length === 3 && after.toasts.length === 1
-  && after.toasts[0].kind === 'expired' && after.toasts[0].name === '미리보기 3' && pv.isPreviewId(after.toasts[0].id));
-after = pv.previewTick(after, P0 + 10100);
-check('미리보기 만료: 쌓은 세 장은 토스트 셋 → \'외 3건\' 묶음(앞 토스트 포함)', after.invites.length === 0 && after.toasts.length === 4
-  && fr.toastText(fr.toastBundles(after.toasts)[0], 'x') === 'x님이 보낸 초대가 만료되었어요 외 3건');
-const wd = pv.previewTick(pv.previewAdd(pv.PREVIEW_EMPTY, 'withdraw', P0), P0 + 10000);
-check('미리보기 철회: 10초 뒤 철회 토스트', same(wd.toasts.map((t) => t.kind), ['withdrawn']) && wd.invites.length === 0);
-const ex = pv.previewAdd(pv.PREVIEW_EMPTY, 'expire', P0);
-check('미리보기 [만료]: 초대 없이 바로 만료 토스트([1건]과 구분)', ex.invites.length === 0 && same(ex.toasts.map((t) => [t.kind, t.name]), [['expired', '미리보기 1']])
-  && pv.isPreviewId(ex.toasts[0].id) && pv.previewNextDue(ex) === null);
-const ex2 = pv.previewAdd(ex, 'expire', P0 + 1);
-check('미리보기 [만료] 두 번: 토스트 둘 → \'외 1건\' 묶음, id가 서로 다름', ex2.toasts.length === 2 && ex2.toasts[0].id !== ex2.toasts[1].id
-  && fr.toastText(fr.toastBundles(ex2.toasts)[0], 'x') === 'x님이 보낸 초대가 만료되었어요 외 1건');
-const one = pv.previewAdd(pv.PREVIEW_EMPTY, 'single', P0);
-check('미리보기 답: 그 카드 초대를 빼고 토스트 없음', pv.previewAnswer(one, [one.invites[0].nonce]).invites.length === 0
-  && pv.previewAnswer(one, [one.invites[0].nonce]).toasts.length === 0 && pv.previewAnswer(one, ['zz']) === one);
-check('미리보기 닫기: 그 토스트만 뺀다', pv.previewClose(after, [after.toasts[0].id]).toasts.length === 3 && pv.previewClose(after, ['zz']) === after);
-check('미리보기 [참가]: 확인 실패 안내 4종을 차례로 돈다', same([0, 1, 2, 3, 4].map(pv.previewFailCode), ['closed', 'full', 'kicked', 'unchecked', 'closed'])
-  && pv.PREVIEW_FAILS.every((code) => msg.JOIN_FAILED[code]));
 
 console.log(`\n${failed ? `${failed} FAIL` : 'ALL PASS'}`);
 process.exit(failed ? 1 : 0);

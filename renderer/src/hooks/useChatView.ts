@@ -9,10 +9,6 @@ import {
 } from '../chat/model';
 import { CARD_MS, MAX_ENTRIES, PL_EXISTS, PL_FULL } from '../chat/playlist';
 import type { Friend, IncomingInvite, InviteToast } from '../chat/friends';
-import {
-  isPreviewId, PREVIEW_EMPTY, previewAdd, previewAnswer, previewClose, previewEnabled, previewFailCode, previewNextDue, previewTick,
-  type PreviewScenario, type PreviewState,
-} from '../chat/invitePreview';
 import { admitEvents, finishEvent } from '../chat/playQueue';
 import { admitEvent, matchEvent, type EventPlay } from '../chat/events';
 import { takeArrivals, type ArrivalTracker } from '../chat/arrivals';
@@ -84,8 +80,6 @@ export interface Chat {
   inviteToasts: InviteToast[];
   joinFromToast(id: string): Promise<boolean>;
   closeInviteToasts(ids: string[]): void;
-  // 초대 받기 미리보기(개발용, -beta 빌드·브라우저 dev에서만 — chat/invitePreview.ts). 렌더러 안의 가짜 초대만 더한다
-  invitePreview: ((scenario: PreviewScenario) => void) | null;
   restoredDraft: RestoredDraft | null;
   query: string;
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
@@ -758,22 +752,8 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
 
   // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타). 사이드카가 검증해 worker로 넘긴다. 거절(연결이 바뀌는 중 등)은 공용 안내
   const friends = useMemo(() => shown?.friends ?? [], [shown]);
-  // 초대 받기 미리보기(개발용): 가짜 초대·토스트를 실제 것 뒤에 붙인다. 'pv' id는 아래 동작에서 사이드카로 보내지 않는다
-  const [preview, setPreview] = useState<PreviewState>(PREVIEW_EMPTY);
-  const previewFails = useRef(0);
-  useEffect(() => {
-    const due = previewNextDue(preview);
-    if (due === null) return;
-    const timer = window.setTimeout(() => setPreview((current) => previewTick(current, Date.now())), Math.max(0, due - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [preview]);
-  const previewFail = useCallback(() => {
-    setToast({ id: nextToast.current++, text: JOIN_FAILED[previewFailCode(previewFails.current++)] });
-  }, []);
-  const invitePreview = useMemo(() => (previewEnabled(window.catTalk?.version, import.meta.env.DEV)
-    ? (scenario: PreviewScenario) => setPreview((current) => previewAdd(current, scenario, Date.now())) : null), []);
-  const invites = useMemo(() => [...(shown?.invites ?? []), ...preview.invites], [shown, preview]);
-  const inviteToasts = useMemo(() => [...(shown?.invite_toasts ?? []), ...preview.toasts], [shown, preview]);
+  const invites = useMemo(() => shown?.invites ?? [], [shown]);
+  const inviteToasts = useMemo(() => shown?.invite_toasts ?? [], [shown]);
   const inviteRequest = useCallback(async (action: 'friend_invite' | 'friend_join' | 'invite_answer' | 'invite_toast_join',
     args: Record<string, unknown>) => {
     try {
@@ -787,27 +767,13 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   }, [poll, showError]);
   const inviteFriend = useCallback((id: string) => inviteRequest('friend_invite', { to: id }), [inviteRequest]);
   const joinFriend = useCallback((id: string) => inviteRequest('friend_join', { friend: id }), [inviteRequest]);
-  const answerInvite = useCallback(async (nonces: string[], answer: 'accept' | 'decline') => {
-    if (nonces.length > 0 && nonces.every(isPreviewId)) {   // 미리보기 카드: 빼고, [참가]면 확인 실패 안내(입장 없음)
-      setPreview((current) => previewAnswer(current, nonces));
-      if (answer === 'accept') previewFail();
-      return true;
-    }
-    return inviteRequest('invite_answer', { nonces, answer });
-  }, [inviteRequest, previewFail]);
+  const answerInvite = useCallback((nonces: string[], answer: 'accept' | 'decline') => inviteRequest('invite_answer', { nonces, answer }),
+    [inviteRequest]);
   // 실패는 그대로 둔다 — '받음'이 안 나가는 쪽이 안전하다(사용자의 [참가]·[거절]은 따로 간다)
-  const seenInvite = useCallback((nonce: string) => {
-    if (!isPreviewId(nonce)) rpc('invite_seen', { nonce }).catch(() => {});
-  }, []);
-  const joinFromToast = useCallback(async (id: string) => {
-    if (isPreviewId(id)) { previewFail(); return true; }   // 미리보기 만료 토스트: 실패 안내만, 토스트는 남는다(실제 실패와 같음)
-    return inviteRequest('invite_toast_join', { id });
-  }, [inviteRequest, previewFail]);
+  const seenInvite = useCallback((nonce: string) => { rpc('invite_seen', { nonce }).catch(() => {}); }, []);
+  const joinFromToast = useCallback((id: string) => inviteRequest('invite_toast_join', { id }), [inviteRequest]);
   const closeInviteToasts = useCallback((ids: string[]) => {
-    const fake = ids.filter(isPreviewId);
-    const real = ids.filter((id) => !isPreviewId(id));
-    if (fake.length) setPreview((current) => previewClose(current, fake));
-    if (real.length) rpc('invite_toast_close', { ids: real }).then(() => void poll(), () => {});
+    rpc('invite_toast_close', { ids }).then(() => void poll(), () => {});
   }, [poll]);
 
   return {
@@ -824,7 +790,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     incoming: shown?.incoming_count,
     lastSpeaker,
     defaultAvatar: placeholder,
-    friends, invites, inviteFriend, joinFriend, answerInvite, seenInvite, inviteToasts, joinFromToast, closeInviteToasts, invitePreview,
+    friends, invites, inviteFriend, joinFriend, answerInvite, seenInvite, inviteToasts, joinFromToast, closeInviteToasts,
   };
 }
 
