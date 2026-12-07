@@ -335,8 +335,10 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     const q = queryRef.current;
     try {
       const data = await rpc<ViewResponse>('view', {
-        // HISTORY는 창을 고정하므로 연결 상태·latest_seq 같은 메타데이터만 받는다
-        ...(q ? { query: q } : { limit: liveRef.current ? liveLimit.current : 1 }),
+        // HISTORY는 창을 고정하므로 메시지는 창에 쓰지 않고 메타데이터·최신 메시지(숏컷)·새 글 판정(이벤트 효과)에만 쓴다.
+        // 한 폴링 사이에 온 글을 모두 보도록 LIVE 기본 창만큼 받는다 — 1개만 받으면 접힌 동안(사용자 명세 2026-12-07부터 HISTORY)
+        // 이벤트 문구 바로 뒤에 다른 글이 오면 문구를 놓친다
+        ...(q ? { query: q } : { limit: liveRef.current ? liveLimit.current : PAGE_SIZE }),
         reactions: reactionInput.current.reactionsEnabled && !q && !document.hidden,
       });
       takeReactions(data, requestedAt);   // 사이드카는 준 반응을 지우므로 응답을 버려도 받아 둔다
