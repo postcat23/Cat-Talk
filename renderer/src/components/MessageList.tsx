@@ -9,7 +9,7 @@ const BOTTOM_SLOP = 2;
 const NEAR_TOP = 200;   // 맨 위에서 이 거리 안에 들어오면 과거를 미리 불러온다
 
 export default function MessageList() {
-  const { settings } = useUi();
+  const { settings, overlays } = useUi();
   const { items, query, live, focus, newest, setLive, loadOlder, loadNewer, jumpTo, resend, cooldown } = useChat();
   const scroll = useRef<HTMLDivElement>(null);
   const firstId = useRef<string | undefined>(undefined);
@@ -17,13 +17,25 @@ export default function MessageList() {
   const searching = useRef(false);
   const searchTop = useRef(0);   // 검색을 풀면 HISTORY는 보던 자리로 돌아간다
   const focused = useRef<Focus | null>(null);
+  const collapsed = useRef(overlays.collapsed);   // 접힘(가장자리 불러오기를 멈춘다). 아래 효과들보다 먼저 갱신한다
 
   const atBottom = (el: HTMLDivElement) => el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLOP;
 
+  // 접힌 동안(사용자 명세 2026-12-07)은 가장자리 불러오기를 하지 않는다 — 고정한 창이 맨 아래에 있어도 뒤를 붙이거나 LIVE로 돌아가지 않게
   function loadNearEdge(el: HTMLDivElement) {
+    if (collapsed.current) return;
     if (el.scrollTop < NEAR_TOP) void loadOlder();
     if (!live && atBottom(el)) void loadNewer();
   }
+
+  // 펼치면 접기 전 위치 그대로다. 맨 아래였다면 평소 바닥 규칙대로: 접힌 사이 새 글이 없으면 다시 따라가고(LIVE),
+  // 있으면 뒤를 이어 붙여 아래로 내려 읽게 하고 숏컷으로 최신에 갈 수 있게 둔다. 맨 아래가 아니었으면 그대로(HISTORY)
+  useLayoutEffect(() => {
+    const expanded = collapsed.current && !overlays.collapsed;
+    collapsed.current = overlays.collapsed;
+    const el = scroll.current;
+    if (expanded && el && !query) loadNearEdge(el);
+  }, [overlays.collapsed]);   // 접힘이 바뀔 때만(창·검색 변화는 아래 레이아웃 효과가 맡는다)
 
   // 검색 점프면 매치를 가운데로, LIVE면 맨 아래를 따라가고, 창 앞에 과거가 붙었으면 보던 위치를 그대로 둔다.
   useLayoutEffect(() => {

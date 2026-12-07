@@ -8,6 +8,7 @@ const SEND_ACK_MS = 700;   // 목업의 '전송 중…' → '전송됨' 시뮬�
 const messages = [...INITIAL_MESSAGES];
 let nextSeq = messages.length + 1;
 let revision = 1;
+let incoming = 0;   // 사이드카 incoming_count 대역(수락된 타인 메시지 누적 수)
 let theme: Theme = 'system';
 const notifications = { notification_flash: true, notification_toast: true };
 let reactionsEnabled = true;
@@ -47,6 +48,7 @@ function view({ query = '', before, start, limit = 100 }: ViewArgs): ViewRespons
     has_more: first !== undefined && matching.some((m) => m.seq! < first),
     has_newer: last !== undefined && matching.some((m) => m.seq! > last),
     latest_seq: messages.at(-1)?.seq ?? 0,
+    incoming_count: incoming,
     last_speaker: lastSpeaker(visible),
     profiles: PROFILES,
     participants: Object.fromEntries(Object.entries(PROFILES).map(([id, p]) => [id, { ...p, blocked: id in blocked }])),
@@ -106,6 +108,16 @@ function send(text: string) {
   if (accepted) lastAttempt = now;
   window.setTimeout(() => { row.status = accepted ? 'accepted' : 'failed'; revision++; }, SEND_ACK_MS);
   return { id: row.id };
+}
+
+// 다른 참여자의 글이 도착한 것처럼 넣는다(브라우저 dev 확인용 — 접힌 상태 스크롤 고정·숏컷 안 읽은 수 등).
+// 앱 안에는 부르는 곳이 없다. 개발자 도구에서 (await import('/src/mock/mockBridge.ts')).mockReceive('p4', '안녕')
+export function mockReceive(sender: string, body: string) {
+  if (!(sender in PROFILES) || sender === ME_ID) throw new Error('mock_unknown_sender');
+  const seq = nextSeq++;
+  messages.push({ seq, id: 'r' + seq, sender, name: PROFILES[sender].name ?? '', body, received: Date.now() / 1000, own: 0, status: 'received' });
+  if (!(sender in blocked)) incoming++;   // 사이드카처럼 차단한 사람 글은 세지 않는다
+  revision++;
 }
 
 // 사이드카 resend 대역: 내 전송 실패 행만 지우고 같은 원문으로 다시 보낸다(새 행은 맨 아래). 아니면 resend_unavailable

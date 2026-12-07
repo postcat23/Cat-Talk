@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '../rpc';
 import { useUi, type Settings } from '../state/UiContext';
 import { CHAT_SEND_PAUSED, errorText, noticeText, PROFILE_OPENING, TRADE_OPENING, VIEW_UNAVAILABLE } from '../chat/messages';
@@ -173,7 +173,7 @@ function useEventMotion(enabled: boolean) {
 // warnEnabled·praiseEnabled = 드로어 '플레이 > 경고'·'칭찬'(서로 독립). 끄면 그 종류의 발동 화면을 받는 대로 버리고 그 쓰기를 보내지 않는다(내 화면·내 입력만)
 export function useChatView(pushReaction: ReactionStack['push'], reactionsEnabled: boolean, warnEnabled: boolean,
   praiseEnabled: boolean, eventEnabled: boolean): Chat {
-  const { dispatch } = useUi();
+  const { dispatch, overlays } = useUi();
   const [view, setView] = useState<ViewResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQueryState] = useState('');
@@ -408,6 +408,12 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     if (next) { liveLimit.current = PAGE_SIZE; setLatest(null); void poll(); }
   }, [poll]);
   useEffect(() => { resetLive.current = () => setLive(true); }, [setLive]);
+
+  // 접힘(채팅 접기·플로팅 아바타로 접기, 사용자 명세 2026-12-07): 접힌 동안은 읽는 중이 아니므로 따라가기를 멈추고 창을 고정한다 —
+  // 새 메시지가 와도 위치를 옮기지 않고, 쌓인 글은 '맨 아래로' 숏컷으로 간다. 로비가 바뀌어 LIVE로 돌아가도 접혀 있으면 다시 고정한다.
+  // 레이아웃 효과라 접힌 직후 도착한 LIVE 폴링 응답이 창을 바꾸기 전에 멈춘다(setLive가 version을 올려 그 응답을 버린다).
+  // 펼친 뒤 다시 따라갈지는 MessageList가 정한다(맨 아래이고 뒤에 새 글이 없을 때)
+  useLayoutEffect(() => { if (overlays.collapsed && live) setLive(false); }, [overlays.collapsed, live, setLive]);
 
   // 창 앞에 과거 페이지를 붙인다. seq는 연속이 아니라 현재 창의 가장 오래된 seq를 경계로 쓴다.
   const loadOlder = useCallback(async () => {

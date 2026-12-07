@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `chat` — 채팅이 접혀 있을 때(플로팅 아바타로 접은 것 포함) 새 메시지가 오면 대화가 최신으로 따라 내려가 있던 문제 수정: 접힌 동안은 접기 전 읽던 위치를 그대로 두고, 펼치면 그 자리에서 아래로 이어 읽거나 숏컷으로 최신에 감(접힌 사이 새 글이 없으면 펼친 뒤 다시 따라감)
+
 ## [1.0.10] - 2026-11-24
 
 ### Added
