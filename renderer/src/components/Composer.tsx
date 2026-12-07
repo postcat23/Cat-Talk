@@ -64,6 +64,24 @@ export default function Composer({ disabled, hidden = false, restored, cooldown,
     setValue(text);
   }
 
+  // 보낸 글은 보내는 순간 비운다(사용자 제보·결정 2026-12-07). 전에는 전송 응답(사이드카 0~50ms)을 기다렸다가 입력창이 그대로일 때만
+  // 비워서, 그 사이 한 글자라도 치면 비우기를 통째로 건너뛰어 이미 보낸 글이 입력창에 남았다(그대로 Enter면 같은 글이 또 나감).
+  // 거부·실패하면 되돌린다 — 보낸 글 뒤에 그 사이 친 글을 붙인다(비우지 않았을 때 입력창에 있었을 모양). 성공이면 지금 입력창을 초안으로 바로 저장
+  function takeSent() {
+    show('');
+    onDraft('');
+  }
+  function settle(ok: boolean, original: string) {
+    if (ok) {
+      onDraft(latest.current, true);
+      return true;
+    }
+    const text = original + latest.current;
+    show(text);
+    onDraft(text);
+    return false;
+  }
+
   // 복원은 사용자 입력이 아니라서 다시 저장하지 않는다. 글이 있으면 첫 입력 때처럼 높이를 맞춘다.
   useEffect(() => {
     if (!restored) return;
@@ -111,25 +129,22 @@ export default function Composer({ disabled, hidden = false, restored, cooldown,
     if (target === 'none') { onNotify(`'${name}'님을 로비에서 찾지 못했습니다. @를 입력해 목록에서 골라 주세요.`); return; }
     if (target === 'ambiguous') { onNotify(`'${name}' 이름이 여러 명입니다. @를 입력해 목록에서 골라 주세요.`); return; }
     if (target === 'self') { onNotify(PRAISE_SELF); return; }
+    const original = value;
     sending.current = true;
+    takeSent();
     const ok = await (kind === 'warn' ? onWarn : onPraise)(target);
     sending.current = false;
-    if (ok && latest.current === value) {
-      show('');
-      onDraft('', true);
-      bound.current = null;
-    }
+    if (settle(ok, original)) bound.current = null;
   }
 
   // '/플리 …': 채팅이 아니라 플리 명령. 처리되면 비우고, 아니면(링크 오류·사용법) 글을 남긴다
   async function playlist(text: string) {
+    const original = value;
     sending.current = true;
+    takeSent();
     const ok = await onPlaylist(text);
     sending.current = false;
-    if (ok && latest.current === value) {
-      show('');
-      onDraft('', true);
-    }
+    settle(ok, original);
   }
 
   // 일반 입력은 50자에서 막히므로, 붙여넣은 결과가 '/플리' 명령이 되면 직접 넣는다(이미 명령이면 maxLength가 풀려 있어 그대로 둔다)
@@ -148,7 +163,8 @@ export default function Composer({ disabled, hidden = false, restored, cooldown,
     requestAnimationFrame(() => el.setSelectionRange(caret, caret));
   }
 
-  // 전송이 거부되면 글을 남겨 다시 보낼 수 있게 한다. 응답을 기다리는 동안 이어 쓴 글도 지우지 않는다.
+  // 보내는 순간 비우고(takeSent), 거부되면 글을 되돌려 다시 보낼 수 있게 한다. 응답을 기다리는 동안 이어 쓴 글은 그대로 둔다.
+  // 딜레이(쿨다운) 중에 보내려던 글은 보내지 않고 입력창에 남긴다
   async function send() {
     const text = value.trim();
     if (!text || disabled || sending.current) return;
@@ -156,13 +172,12 @@ export default function Composer({ disabled, hidden = false, restored, cooldown,
     const parsed = parsePlayCommand(text);
     if (parsed) { await play(parsed.kind, parsed.name); return; }
     if (cooldown.active) return;
+    const original = value;
     sending.current = true;
+    takeSent();
     const ok = await onSend(text);
     sending.current = false;
-    if (ok && latest.current === value) {
-      show('');
-      onDraft('', true);
-    }
+    settle(ok, original);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
