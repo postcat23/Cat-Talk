@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '../rpc';
 import { useUi, type Settings } from '../state/UiContext';
 import { CHAT_SEND_PAUSED, errorText, JOIN_FAILED, noticeText, PROFILE_OPENING, TRADE_OPENING, VIEW_UNAVAILABLE } from '../chat/messages';
@@ -12,6 +12,7 @@ import type { Friend, IncomingInvite, InviteToast } from '../chat/friends';
 import { admitEvents, finishEvent } from '../chat/playQueue';
 import { admitEvent, matchEvent, type EventPlay } from '../chat/events';
 import { takeArrivals, type ArrivalTracker } from '../chat/arrivals';
+import { trackBehind, type Behind } from '../chat/behind';
 import type { ReactionStack } from './useReactionStack';
 
 const POLL_MS = 600;   // D-007: push 없이 view 폴링으로 전체 상태를 재구성한다
@@ -84,7 +85,9 @@ export interface Chat {
   query: string;
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
   focus: Focus | null;
-  newest: ChatMessage | null;   // HISTORY 창 밖의 가장 최신 메시지. 없거나 LIVE·검색 중이면 null
+  // HISTORY 중 이 로비의 가장 최신 메시지('맨 아래로' 숏컷 알약 미리보기 — 창에 불러왔는지와 무관, 사용자 명세 2026-12-07). LIVE·검색 중이면 null
+  newest: ChatMessage | null;
+  behind: number;   // 따라가기를 멈춘 뒤 받은 타인 메시지 수('맨 아래로' 숏컷 배지, chat/behind.ts). LIVE·검색 중이면 0
   byId(uid: string): Participant | undefined;
   setQuery(query: string): void;
   setLive(live: boolean): void;
@@ -189,7 +192,7 @@ function useEventMotion(enabled: boolean) {
 // warnEnabled·praiseEnabled = 드로어 '플레이 > 경고'·'칭찬'(서로 독립). 끄면 그 종류의 발동 화면을 받는 대로 버리고 그 쓰기를 보내지 않는다(내 화면·내 입력만)
 export function useChatView(pushReaction: ReactionStack['push'], reactionsEnabled: boolean, warnEnabled: boolean,
   praiseEnabled: boolean, eventEnabled: boolean): Chat {
-  const { dispatch } = useUi();
+  const { dispatch, overlays } = useUi();
   const [view, setView] = useState<ViewResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQueryState] = useState('');
@@ -351,8 +354,10 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     const q = queryRef.current;
     try {
       const data = await rpc<ViewResponse>('view', {
-        // HISTORY는 창을 고정하므로 연결 상태·latest_seq 같은 메타데이터만 받는다
-        ...(q ? { query: q } : { limit: liveRef.current ? liveLimit.current : 1 }),
+        // HISTORY는 창을 고정하므로 메시지는 창에 쓰지 않고 메타데이터·최신 메시지(숏컷)·새 글 판정(이벤트 효과)에만 쓴다.
+        // 한 폴링 사이에 온 글을 모두 보도록 LIVE 기본 창만큼 받는다 — 1개만 받으면 접힌 동안(사용자 명세 2026-12-07부터 HISTORY)
+        // 이벤트 문구 바로 뒤에 다른 글이 오면 문구를 놓친다
+        ...(q ? { query: q } : { limit: liveRef.current ? liveLimit.current : PAGE_SIZE }),
         reactions: reactionInput.current.reactionsEnabled && !q && !document.hidden,
       });
       takeReactions(data, requestedAt);   // 사이드카는 준 반응을 지우므로 응답을 버려도 받아 둔다
@@ -424,8 +429,16 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     version.current++;   // 이전 모드로 보낸 폴링 응답이 창을 건드리지 않게 한다
     signature.current = '';
     if (next) { liveLimit.current = PAGE_SIZE; setLatest(null); void poll(); }
+    // 따라가기를 멈추면 LIVE 창의 마지막 메시지가 곧 최신이다 — 다음 폴링(최대 0.6초)을 기다리지 않고 숏컷 알약을 바로 띄운다
+    else setLatest(timelineRef.current.messages.filter((m) => !isPresence(m)).at(-1) ?? null);
   }, [poll]);
   useEffect(() => { resetLive.current = () => setLive(true); }, [setLive]);
+
+  // 접힘(채팅 접기·플로팅 아바타로 접기, 사용자 명세 2026-12-07): 접힌 동안은 읽는 중이 아니므로 따라가기를 멈추고 창을 고정한다 —
+  // 새 메시지가 와도 위치를 옮기지 않고, 쌓인 글은 '맨 아래로' 숏컷(+ 안 읽은 수)으로 간다. 로비가 바뀌어 LIVE로 돌아가도 접혀 있으면 다시 고정한다.
+  // 레이아웃 효과라 접힌 직후 도착한 LIVE 폴링 응답이 창을 바꾸기 전에 멈춘다(setLive가 version을 올려 그 응답을 버린다).
+  // 펼친 뒤 다시 따라갈지는 MessageList가 정한다(맨 아래이고 뒤에 새 글이 없을 때)
+  useLayoutEffect(() => { if (overlays.collapsed && live) setLive(false); }, [overlays.collapsed, live, setLive]);
 
   // 창 앞에 과거 페이지를 붙인다. seq는 연속이 아니라 현재 창의 가장 오래된 seq를 경계로 쓴다.
   const loadOlder = useCallback(async () => {
@@ -673,11 +686,18 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     if (!source) return [];
     return toChatItems({ ...source, messages: (query && results) || timeline.messages }, avatarOf, authorAvatars);
   }, [shown, view, query, results, live, timeline, avatarOf, authorAvatars]);
+  // 숏컷 모양은 안 읽음 유무로만 정한다(사용자 명세 2026-12-07 '최근 메시지 숏컷 일관화'): 최신 메시지가 창에 불러와졌는지로 갈리면
+  // 아래를 이어 붙일 때·새 글이 올 때마다 알약과 ↓가 번갈아 깜빡였다. 그래서 창과 무관하게 HISTORY면 늘 최신 메시지를 미리 보인다
   const newest = useMemo(() => {
-    if (live || query || !view || !latest || timeline.messages.some((m) => m.id === latest.id)) return null;
+    if (live || query || !view || !latest) return null;
     const [item] = toChatItems({ ...view, messages: [latest] }, avatarOf, authorAvatars);
     return item.kind === 'msg' ? item : null;
-  }, [live, query, view, latest, timeline, avatarOf, authorAvatars]);
+  }, [live, query, view, latest, avatarOf, authorAvatars]);
+  // 숏컷 배지: 따라가기를 멈춘 순간의 incoming_count가 기준선(그 view의 메시지까지는 창에 있다). view는 마지막으로 받은 것
+  const [behindState, setBehindState] = useState<Behind | null>(null);
+  const incoming = view?.incoming_count;
+  useEffect(() => setBehindState((prev) => trackBehind(prev, live, incoming)), [live, incoming]);
+  const behind = live || query ? 0 : behindState?.count ?? 0;
   const participants = useMemo(
     // 앱에서 차단한 멤버는 목록·상단바 참여자 수에서 뺀다(D-033). view.participants에는 blocked 플래그와 함께 남아 있다
     () => Object.entries(shown?.participants ?? {}).filter(([, p]) => !p.blocked)
@@ -777,7 +797,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   }, [poll]);
 
   return {
-    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
+    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, behind, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
     warn, wanted, dismissWanted, praise, praised, dismissPraised, event, eventStarted, dismissEvent,
     playlist, playlistMine, playlistCards, playlistAdd, playlistRemove, showRandom,
     blocksReady: shown?.blocks_ready ?? true,

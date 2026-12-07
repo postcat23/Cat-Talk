@@ -4,17 +4,19 @@
 /* 위아래 마진 대칭. 바로 다음 묶음은 lead 마진을 빼서(Message .afterNotice) 위아래 간격이 같다 */
 .presence{align-self:center;font-size:11.5px;color:var(--muted);background:var(--line);padding:3px 10px;border-radius:999px;margin:12px 0}
 .empty{margin:auto}
-/* 맨 아래로: 위로 올려 읽는 중에만. 안내 카드(z 4)·오버레이 아래.
-   테두리는 불투명 혼합: 다크에서 --surface가 상대 말풍선과 비슷해 윤곽으로 구분한다 */
-.toBottom{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:28px;height:28px;padding:0;
-  border:1px solid color-mix(in srgb, var(--fg) 22%, var(--surface));border-radius:50%;background:var(--surface);color:var(--fg);box-shadow:0 2px 6px rgba(0,0,0,.16);cursor:pointer}
+/* 맨 아래로 숏컷: 따라가기를 멈춘 동안(HISTORY) 최신 메시지 미리보기 알약 하나로만(사용자 명세 2026-12-07 — ↓ 동그라미 버튼은 없앴다).
+   안내 카드(z 4)·오버레이 아래. 테두리는 불투명 혼합: 다크에서 --surface가 상대 말풍선과 비슷해 윤곽으로 구분한다.
+   글자는 말풍선·닉네임과 같은 크기, 양쪽 14px는 대화 영역 여백. 줄바꿈은 nowrap이 공백으로 접고, 닉네임이 길어도 본문이 남게 닉네임 폭을 제한한다 */
+.toBottom{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:3;width:max-content;max-width:calc(100% - 28px);
+  display:flex;align-items:center;gap:8px;padding:5px 12px 5px 9px;font:inherit;line-height:1.5;
+  border:1px solid color-mix(in srgb, var(--fg) 22%, var(--surface));border-radius:14px;background:var(--surface);color:var(--fg);box-shadow:0 2px 6px rgba(0,0,0,.16);cursor:pointer}
 .toBottom:hover{background:color-mix(in srgb, var(--fg) 8%, var(--surface))}
-.toBottom svg{width:16px;height:16px}
-/* 위로 올려 읽는 중 새 메시지가 있으면 ↓ 대신. 글자는 말풍선·닉네임과 같은 크기, 양쪽 14px는 대화 영역 여백.
-   줄바꿈은 nowrap이 공백으로 접고, 닉네임이 길어도 본문이 남게 닉네임 폭을 제한한다. 수치는 스크린샷 확인 후 확정 */
-.preview{width:max-content;max-width:calc(100% - 28px);height:auto;display:flex;align-items:center;gap:8px;padding:5px 12px 5px 9px;border-radius:14px;font:inherit;line-height:1.5}
 .pcat{width:24px;height:24px;display:grid;place-items:center;font-size:14px;flex:none}
 /* 실아바타: 콘텐츠 bbox 박스를 카드 아래 안쪽 경계에 닿게(아래 패딩 5px 상쇄), 반응 카드처럼 좌우 반전 */
 .stand{--sprite-w:28px;width:auto;height:auto;align-self:flex-end;margin-bottom:-5px;font-size:0;line-height:0;transform:scaleX(-1)}
 .pname{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:12.5px}
 .pbody{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+/* 안 읽은 수 배지(사용자 결정 2026-12-07): 작업표시줄 배지(electron/badge.js RED #e52f2f·흰 숫자·99+)와 같은 색을 테마와 무관하게 쓴다.
+   알약 본문 뒤 오른쪽 끝(본문이 줄어든다) */
+.badge{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#e52f2f;color:#fff;
+  display:inline-grid;place-items:center;font:700 11px/1 var(--mono);font-variant-numeric:tabular-nums}
