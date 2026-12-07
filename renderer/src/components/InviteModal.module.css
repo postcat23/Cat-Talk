@@ -1,8 +1,10 @@
-/* 받은 초대 모달(feat/lobby-invite): 대화 영역(입력창 제외)을 덮는 배경 + 가운데 카드. 드로어·참여자 모달(7) 위.
+/* 받은 초대 모달(feat/lobby-invite): 대화 영역(입력창 제외)을 덮는 배경 + 카드. 드로어·참여자 모달(7) 위.
    배경색·카드 모양은 닉네임 변경 모달과 같다 */
-.backdrop{position:absolute;inset:0;z-index:8;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.45)}
+.backdrop{position:absolute;inset:0;z-index:8;display:flex;padding:16px;background:rgba(0,0,0,.45)}
+/* 카드 쌓기(사용자 명세 2026-12-07): 첫 카드가 가운데(위 여백은 InviteModal이 잰다), 다른 로비 카드는 그 아래로 스크롤 */
+.stack{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:12px}
 /* 위아래 여백 24·20(사용자 결정 2026-12-01 — 20·16에서 +4) */
-.card{width:min(260px,100%);display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px 20px;
+.card{flex:none;width:min(260px,100%);display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px 20px;
   background:var(--surface);border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.3);text-align:center}
 /* 초대한 사람 아바타: 참여자 목록과 같은 파스텔 칸 + 프로필 틀, 한 단계 크게 */
 .av{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;overflow:hidden;margin-bottom:6px;--sil-color:#1b1b22}

@@ -1,6 +1,6 @@
 // view 응답(docs/ipc-contract.md §3)과 그것을 UI 값으로 바꾸는 순수 변환.
 import type { Settings, Theme } from '../state/UiContext';
-import type { Friend, IncomingInvite } from './friends';
+import type { Friend, IncomingInvite, InviteToast } from './friends';
 
 export type ConnState = 'good' | 'off' | 'nolobby' | 'checking';
 
@@ -150,6 +150,10 @@ export interface ViewResponse {
   // invites = 답하지 않은 받은 초대(먼저 온 것부터). 연결 전·차단 목록을 못 읽은 회차는 빈 목록이다
   friends?: Friend[];
   invites?: IncomingInvite[];
+  // 초대 UX(사용자 명세 2026-12-07): 응답 없이 끝난 받은 초대(만료·철회) 토스트 — 닫을 때까지 실린다. 입장 전 로비 확인 실패 사유는
+  // 검색이 아닐 때 한 번만(closed·full·kicked·unchecked)
+  invite_toasts?: InviteToast[];
+  invite_join_failed?: string[];
 }
 
 // 표시 이름: 닉네임 덮어쓰기가 있으면 그 값, 없거나 비었으면 base(Steam 이름)

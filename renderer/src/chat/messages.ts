@@ -48,6 +48,14 @@ export const WARN_OFF = '경고가 꺼져 있습니다. 드로어 > 플레이에
 export const PRAISE_OFF = '칭찬이 꺼져 있습니다. 드로어 > 플레이에서 켤 수 있습니다.';
 export const PRAISE_SELF = '본인은 칭찬할 수 없습니다.';
 
+// 친구 초대 입장 전 로비 확인 실패(사용자 명세·결정 2026-12-07). 실패하면 게임은 지금 로비에 그대로 있다
+export const JOIN_FAILED: Record<string, string> = {
+  closed: '로비가 닫혔어요',
+  full: '로비가 가득 찼어요',
+  kicked: '이 로비에는 들어갈 수 없어요',
+  unchecked: '로비를 확인하지 못했어요',
+};
+
 export const PROFILE_OPENING = 'Steam 프로필을 여는 중입니다.';
 export const TRADE_OPENING = 'Steam 교환 페이지를 여는 중입니다.';
 

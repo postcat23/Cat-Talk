@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc } from '../rpc';
 import { useUi, type Settings } from '../state/UiContext';
-import { CHAT_SEND_PAUSED, errorText, noticeText, PROFILE_OPENING, TRADE_OPENING, VIEW_UNAVAILABLE } from '../chat/messages';
+import { CHAT_SEND_PAUSED, errorText, JOIN_FAILED, noticeText, PROFILE_OPENING, TRADE_OPENING, VIEW_UNAVAILABLE } from '../chat/messages';
 import {
   accountStatus, authorProfile, connState, displayName, isPresence, SETTING_KEYS, settingsFromView, toChatItems, toParticipant,
   type AuthorAvatars, type AvatarLookup, type ChatItem, type ChatMessage, type ConnState, type Participant, type ViewContext, type ViewMessage, type ViewResponse,
   type PlaylistEntry, type WantedEvent, type WantedResult,
 } from '../chat/model';
 import { CARD_MS, MAX_ENTRIES, PL_EXISTS, PL_FULL } from '../chat/playlist';
-import type { Friend, IncomingInvite } from '../chat/friends';
+import type { Friend, IncomingInvite, InviteToast } from '../chat/friends';
 import { admitEvents, finishEvent } from '../chat/playQueue';
 import { admitEvent, matchEvent, type EventPlay } from '../chat/events';
 import { takeArrivals, type ArrivalTracker } from '../chat/arrivals';
@@ -72,10 +72,14 @@ export interface Chat {
   invites: IncomingInvite[];
   inviteFriend(id: string): Promise<boolean>;
   joinFriend(id: string): Promise<boolean>;
-  answerInvite(nonce: string, answer: 'accept' | 'decline'): Promise<boolean>;
-  dismissInvite(nonce: string): void;   // Esc로 닫음: 응답을 보내지 않는다(보낸 쪽은 만료로 풀린다). worker는 초대를 잊는다
+  // 받은 초대 카드에 답한다 — 같은 로비 초대 묶음(nonces) 전부에, [참가]여도 입장은 한 번(사용자 명세 2026-12-07)
+  answerInvite(nonces: string[], answer: 'accept' | 'decline'): Promise<boolean>;
   // 받은 초대 모달이 실제로 1초 넘게 보였다(InviteModal). 이때만 worker가 보낸 쪽에 '받음'을 보낸다(보안 수정 2026-12-03)
   seenInvite(nonce: string): void;
+  // 응답 없이 끝난 받은 초대 토스트(만료·철회, 닫을 때까지). [참가] = 늦은 참가(로비를 다시 확인한 뒤 입장), 닫기 = 묶음 전부(12-07)
+  inviteToasts: InviteToast[];
+  joinFromToast(id: string): Promise<boolean>;
+  closeInviteToasts(ids: string[]): void;
   restoredDraft: RestoredDraft | null;
   query: string;
   live: boolean;   // 바닥에서 최신을 따라가는 중. 아니면 창을 고정한다
@@ -354,6 +358,8 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
       takeReactions(data, requestedAt);   // 사이드카는 준 반응을 지우므로 응답을 버려도 받아 둔다
       takePlay(data);                      // 공개수배·칭찬 도장과 쓰기 실패도 사이드카가 한 번만 준다(D-052·1.0.8)
       takePlaylist(data);                  // 플리 추가 알림·쓰기 실패도 한 번만 준다(D-053)
+      // 친구 초대 입장 전 로비 확인 실패(사용자 명세 2026-12-07)도 한 번만 준다 — 안내만 하고 게임은 지금 로비에 그대로
+      for (const code of data.invite_join_failed ?? []) setToast({ id: nextToast.current++, text: JOIN_FAILED[code] ?? errorText(new Error(code)) });
       if (sent !== version.current) return;
       setFailed(false);
       fetchAvatars(data);
@@ -747,7 +753,9 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   // 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타). 사이드카가 검증해 worker로 넘긴다. 거절(연결이 바뀌는 중 등)은 공용 안내
   const friends = useMemo(() => shown?.friends ?? [], [shown]);
   const invites = useMemo(() => shown?.invites ?? [], [shown]);
-  const inviteRequest = useCallback(async (action: 'friend_invite' | 'friend_join' | 'invite_answer', args: Record<string, unknown>) => {
+  const inviteToasts = useMemo(() => shown?.invite_toasts ?? [], [shown]);
+  const inviteRequest = useCallback(async (action: 'friend_invite' | 'friend_join' | 'invite_answer' | 'invite_toast_join',
+    args: Record<string, unknown>) => {
     try {
       await rpc(action, args);
       void poll();
@@ -759,11 +767,14 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   }, [poll, showError]);
   const inviteFriend = useCallback((id: string) => inviteRequest('friend_invite', { to: id }), [inviteRequest]);
   const joinFriend = useCallback((id: string) => inviteRequest('friend_join', { friend: id }), [inviteRequest]);
-  const answerInvite = useCallback((nonce: string, answer: 'accept' | 'decline') => inviteRequest('invite_answer', { nonce, answer }),
+  const answerInvite = useCallback((nonces: string[], answer: 'accept' | 'decline') => inviteRequest('invite_answer', { nonces, answer }),
     [inviteRequest]);
-  const dismissInvite = useCallback((nonce: string) => { rpc('invite_dismiss', { nonce }).catch(() => {}); }, []);
   // 실패는 그대로 둔다 — '받음'이 안 나가는 쪽이 안전하다(사용자의 [참가]·[거절]은 따로 간다)
   const seenInvite = useCallback((nonce: string) => { rpc('invite_seen', { nonce }).catch(() => {}); }, []);
+  const joinFromToast = useCallback((id: string) => inviteRequest('invite_toast_join', { id }), [inviteRequest]);
+  const closeInviteToasts = useCallback((ids: string[]) => {
+    rpc('invite_toast_close', { ids }).then(() => void poll(), () => {});
+  }, [poll]);
 
   return {
     items, participants, me, nicknames, blockedUsers, query, live, focus, newest, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
@@ -779,7 +790,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
     incoming: shown?.incoming_count,
     lastSpeaker,
     defaultAvatar: placeholder,
-    friends, invites, inviteFriend, joinFriend, answerInvite, dismissInvite, seenInvite,
+    friends, invites, inviteFriend, joinFriend, answerInvite, seenInvite, inviteToasts, joinFromToast, closeInviteToasts,
   };
 }
 
