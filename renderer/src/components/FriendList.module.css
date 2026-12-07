@@ -1,0 +1,32 @@
+/* 친구 목록(feat/lobby-invite): 행 높이 고정, 6행까지 보이고 넘치면 목록 안에서 스크롤(사용자 결정 2026-12-01).
+   좌우 음수 여백만큼 안쪽 여백을 줘서 스크롤바가 글자를 덮지 않고 드로어 안쪽 여백에 선다 */
+.list{--row:40px;max-height:calc(var(--row) * 6);overflow-y:auto;display:flex;flex-direction:column;margin:0 -6px;padding:0 6px}
+.row{flex:none;height:var(--row);display:flex;align-items:center;gap:9px;font-size:13.5px}
+/* 아바타 칸은 참여자 목록처럼 파스텔 배경 + 프로필 틀. 실루엣은 다크에서도 라이트 --fg로 고정한다(참여자 목록과 같은 규칙) */
+.av{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;overflow:hidden;--sil-color:#1b1b22}
+.name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+/* 상태 배지: 글자 앞(배지 안 왼쪽)에 원형 도트, 도트와 글자는 같은 색 — ON 초록·OFF 빨강(사용자 결정 2026-12-02).
+   도트 크기·색은 상단 바 연결 점(7px, --good/--bad)과 같다. 글자는 글자 전용 토큰(--good-text/--bad-text)이라 다크에서는 도트와
+   같은 값이고, 라이트에서는 같은 색상에서 읽기 쉽게 조금 어둡다(앱 업데이트 배지·차단 메뉴와 같은 규칙).
+   배경은 회색 대신 그 상태 색을 글자보다 연하게(상태 색 20%, 사용자 결정 2026-12-02 — 14·20·28% 비교에서 고름) */
+.badge{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;line-height:1.3;padding:2px 7px;border-radius:999px;
+  background:color-mix(in srgb, var(--bad) 20%, transparent);color:var(--bad-text)}
+.badge[data-on]{background:color-mix(in srgb, var(--good) 20%, transparent);color:var(--good-text)}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--bad)}
+/* 배지 글자 세로 가운데(사용자 지적 2026-12-02): 글꼴 줄 상자 안에서 한글 글자가 위로 쏠려(1배율 실측: 배지 19px에 위 3·아래 6px)
+   글자만 1px 내린다 — 위 4·아래 5px. 글자 높이 10px·배지 19px라 1배율에서 이보다 가운데에 둘 수 없다. 도트는 이미 가운데라 그대로.
+   transform 대신 레이아웃 이동이라 글자가 흐려지지 않는다 */
+.label{position:relative;top:1px}
+.badge[data-on] .dot{background:var(--good)}
+/* 액션 버튼: 상자 카드 버튼(.cbtn)과 같은 모양. 할 수 있는 동작(초대·참가)만 강조색, 나머지는 비활성.
+   폭은 가장 긴 문구('응답 대기중')에 맞춰 통일한다 — 상태 배지가 행마다 같은 세로줄에 선다 */
+.act{flex:none;min-width:78px;font:inherit;font-size:12px;font-weight:600;border:1px solid var(--line);background:none;color:var(--muted);border-radius:8px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+.act.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+.act:disabled{opacity:.5;cursor:default}
+/* 비활성 '초대'(친구 캣톡 OFF·내가 로비 밖)와 '응답 대기중'은 회색 배경 + 밝은 글자(사용자 결정 2026-12-02).
+   '함께 있음'만 흐린 테두리로 남겨 구분한다 */
+.act[data-kind="invite"]:disabled,.act[data-kind="waiting"]:disabled{opacity:1;border-color:transparent;background:var(--line);color:var(--fg)}
+/* '함께 있음': 테두리는 흐린 그대로(비활성 반투명과 같은 값), 글자만 진하게 — 회색(--muted) 85%(사용자 결정 2026-12-02, 50·70·85·100% 비교) */
+.act[data-kind="together"]:disabled{opacity:1;border-color:color-mix(in srgb, var(--line) 50%, transparent);color:color-mix(in srgb, var(--muted) 85%, transparent)}
+/* 친구가 없을 때 문구: 차단 목록 빈 문구(Drawer .bnote)와 같은 모양 */
+.note{margin:0;font-size:12.5px;color:var(--muted)}

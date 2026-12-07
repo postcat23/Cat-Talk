@@ -15,6 +15,7 @@ import time
 
 from bongo_chat import avatars as avatars_module
 from bongo_chat.worker import run_worker
+from steam_invite import install as install_steam_invite
 from steam_relationship import install as install_steam_block
 from steam_warns import install as install_steam_warns
 from worker_guard import watch_parent
@@ -102,4 +103,8 @@ def run_worker_with_default(commands, events, stop, read_only=False, render_avat
     avatars_module.Avatars = _with_default(avatars_module.Avatars, events)
     install_steam_block(events)   # 멤버 프로필에 Steam '모든 대화 차단' 여부(D-033 2단계) + 차단한 사람 전체 목록 알림(D-040)
     install_steam_warns()   # 경고·공개수배(D-052): cattalk.* 멤버 데이터 읽기(프로필)·쓰기(cattalk 명령)
+    # 친구 목록·캣톡 초대·입장(feat/lobby-invite 2인 실측 베타): 캣톡 RP 키·P2P 초대(친구만)·joinlobby 사전 점검. 다른 글루 위에 얹는다.
+    # 읽기 전용 실행(CATTALK_READONLY)에서는 키도 P2P도 쓰지 않도록 끼우지 않는다
+    if not read_only:
+        install_steam_invite(events, stop)
     run_worker(commands, events, stop, read_only, render_avatars)

@@ -29,6 +29,7 @@ from bongo_chat.reactions import png
 from bongo_chat.service import ChatService, NOTIFICATION_KEYS
 from bongo_chat.worker import unavailable
 from default_avatar import run_worker_with_default
+from invite_view import INVITE_ID, InviteView
 from volatile_store import VolatileStore
 import warns as warn_model
 import playlist as pl_model
@@ -201,6 +202,8 @@ class Sidecar:
         self.pl_hold = None
         self.pl_restore_tries = 0
         self.pl_seen_at = {}
+        # 친구 목록·캣톡 초대(feat/lobby-invite 2인 실측 베타): worker 글루(steam_invite)가 보낸 상태와 main으로 보낼 입장 열기 알림
+        self.invite = InviteView()
         self.closed = False
         self.last_prune = time.monotonic()
         self.context = mp.get_context("spawn")
@@ -419,6 +422,24 @@ class Sidecar:
             return members & {state.get("account", "")}
         return members - set(blocked) - self.steam_hidden
 
+    def invite_hidden(self):
+        """친구 목록·받은 초대에서 뺄 사람(사용자 명세 — 차단 사용자 제외): 앱 차단 ∪ Steam 차단. 앱 차단 목록을 아직 못 읽었으면 None
+        (목록을 비운다 — 업스트림이 상대 대화를 보류하는 것과 같은 단계)."""
+        blocked = self.service.blocked
+        return None if blocked is None else set(blocked) | self.steam_hidden
+
+    def invite_ops(self, ops):
+        """받은 초대 결정(shown·drop — 보안 수정 2026-12-03)을 worker 명령으로 보낸다. 보내지 못한 결정은 다음 기회에 다시 정한다."""
+        for index, op in enumerate(ops):
+            try:
+                if self.closed:
+                    raise queue.Full
+                self.commands.put_nowait(self.invite.command(op))
+            except queue.Full:
+                for rest in ops[index:]:
+                    self.invite.undecide(rest["nonce"])
+                break
+
     def queue_cattalk(self, op, context):
         """경고·칭찬·플리 멤버 데이터 쓰기를 worker로 보낸다(채팅 send와 같은 큐, cattalk 필드로 구분). 같은 정리 쓰기는 반영될 때까지
         다시 보내지 않는다. 보냈으면 True. 큐가 가득 차면 False(경고·칭찬은 다시 누르면 되고, 정리는 다음 집계에서 다시 시도한다)."""
@@ -493,9 +514,24 @@ class Sidecar:
                         self.default_avatar = (hashlib.sha1(uri.encode("ascii")).hexdigest()[:16], uri)
                 elif event.get("type") == "steam_ignored":
                     self.update_steam_ignored(event)
+                elif event.get("type") == "invite_state":
+                    self.invite.update(event)   # 친구 목록·받은 초대·응답 대기(2인 실측 베타)
+                    self.invite_ops(self.invite.drops(self.service.state, self.invite_hidden()))   # 차단한 사람의 초대는 버린다
+                elif event.get("type") == "join_open":
+                    ok = self.invite.open_join(event)   # 입장 URL은 main이 연다(사이드카 알림)
+                    mark("invite_join_push", ok=ok)
+                elif event.get("type") == "join_failed":
+                    ok = self.invite.add_join_failed(event)   # 입장 전 확인 실패 → 다음 view에서 렌더러가 안내(사용자 명세 2026-12-07)
+                    mark("invite_join_failed", reason=event.get("reason") if ok else "bad", source=event.get("source"))
+                elif event.get("type") == "invite_ended":
+                    ok = self.invite.add_toast(event)   # 응답 없이 끝난 받은 초대 → 상단 지속 토스트(사용자 명세 2026-12-07)
+                    mark("invite_toast_added", kind=event.get("kind") if ok else "bad")
                 elif event.get("type") == "result":
                     if str(event.get("id", "")).startswith(CATTALK_ID):
                         self.warn_result(event)   # 경고 멤버 데이터 쓰기 결과(채팅 전송 결과가 아니다)
+                    elif str(event.get("id", "")).startswith(INVITE_ID):
+                        status = event.get("status")   # 초대·참가·응답 명령 결과(자세한 기록은 worker.log invite_*)
+                        mark("invite_result", status=status if isinstance(status, str) and status.isascii() and len(status) <= 40 else "?")
                     else:
                         self.service.result(event["id"], event["status"])
                 elif event.get("type") == "steam_released":
@@ -778,6 +814,14 @@ class Sidecar:
             except (sqlite3.Error, OSError):
                 self.service.storage_error = True
                 result["nicknames"] = {}
+            # 친구 목록·받은 초대(feat/lobby-invite 2인 실측 베타). 차단(앱·Steam)한 사람은 빼고, 차단 목록을 못 읽었으면 비운다
+            hidden = self.invite_hidden()
+            result["friends"] = self.invite.rows(self.service.state, hidden)
+            result["invites"] = self.invite.invites(self.service.state, hidden)
+            # 초대 UX(사용자 명세 2026-12-07): 끝난 초대 토스트(닫을 때까지)와, 검색이 아닐 때 입장 전 확인 실패(한 번만 받아 간다)
+            result["invite_toasts"] = self.invite.toast_rows(hidden)
+            if not query:
+                result["invite_join_failed"] = self.invite.take_join_failed()
             return result
         if action == "open_steam_profile":
             # 대상 검증과 URI 생성만 한다. 실제로 여는 일은 Electron main이 맡는다.
@@ -940,6 +984,30 @@ class Sidecar:
             if self.closed:
                 raise ValueError("block_unavailable")
             self.service.set_blocked(args.get("steam_id"), args.get("blocked"), args.get("account"))
+        elif action in ("friend_invite", "friend_join", "invite_answer", "invite_toast_join"):
+            # 친구 목록 [초대]·[참가]와 받은 초대 모달 [참가]·[거절](feat/lobby-invite 2인 실측 베타). 검증 뒤 worker 명령으로 넘긴다.
+            # 결과는 비동기다 — 응답 대기·모달은 다음 view에, 자세한 기록은 worker.log invite_*에 남는다
+            state = self.service.state
+            op, reason = (None, "closed") if self.closed else self.invite.check(action, args, state, self.invite_hidden())
+            if op is not None:
+                try:
+                    self.commands.put_nowait(self.invite.command(op))
+                except queue.Full:
+                    reason = "queue_full"
+            mark("invite_request", action=action, ok=reason is None, reason=reason)
+            if reason:
+                raise ValueError("invite_unavailable")
+        elif action == "invite_seen":
+            # 받은 초대 모달이 실제로 1초 넘게 보였다(렌더러 — 패널 펼침·창 보임·가림 없음). 이때만 worker가 '받음'을 보낸다
+            # (보안 수정 2026-12-03). 결과는 늘 ok — 보여 줄 수 없는 초대면 조용히 무시한다
+            self.invite_ops(self.invite.seen(args.get("nonce"), self.service.state, self.invite_hidden()))
+        elif action == "invite_toast_close":
+            # 끝난 초대 토스트 닫기(묶음은 id 전부, 사용자 명세 2026-12-07). 결과는 늘 ok — 없는 id는 무시한다
+            mark("invite_toast_closed", count=self.invite.close_toasts(args.get("ids")))
+        elif action == "invite_dismiss":
+            # 받은 초대 모달을 Esc로 닫음 — 응답을 보내지 않는다(보낸 쪽은 만료로 풀린다). worker는 초대를 잊고 세션을 정리한다
+            self.invite_ops(self.invite.dismiss(args.get("nonce"), self.service.state))
+            mark("invite_dismissed")
         elif action == "reload_compat":
             # 1.0.8 ②: main이 새 유효 계약(원격 매니페스트 반영)을 썼다. worker를 교체해(retire → tend_worker가 새로 띄움)
             # 새 계약으로 다시 판정한다 — 앱·사이드카는 그대로라 대화 기록이 남는다
@@ -1028,6 +1096,10 @@ def main():
             compat = sidecar.compat_update()
             if compat is not None:
                 ipc.write(json.dumps(compat) + "\n")
+                ipc.flush()
+            # 입장 열기 알림(feat/lobby-invite 2인 실측 베타): steam://joinlobby URL. main이 형식을 다시 확인하고 연다
+            for push in sidecar.invite.take_pushes():
+                ipc.write(json.dumps(push) + "\n")
                 ipc.flush()
             if shutdown.is_set() and inbox.empty():
                 break

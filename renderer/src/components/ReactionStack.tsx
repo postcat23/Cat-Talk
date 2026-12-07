@@ -7,7 +7,8 @@ import { degradedNotice } from '../chat/messages';
 import { updateReadyNotice, useUpdate, UPDATE_DRAFT_NOTICE } from '../hooks/useAppUpdate';
 import { displayName } from '../chat/model';
 import Cat from './Cat';
-import NoticeCard from './NoticeCard';
+import NoticeCard, { TOAST_MS } from './NoticeCard';
+import InviteToasts from './InviteToasts';
 import PlaylistCard from './PlaylistCard';
 import styles from './ReactionStack.module.css';
 
@@ -15,7 +16,6 @@ const DEV_NOTICE = '앱이 켜져 있는 동안의 대화만 보관하고, 종�
 // 야옹 반응은 게임이 보낸 원문(언어별, 예: '야옹 야옹')을 그대로 쓴다. 없을 때만 한국어 원문
 const MEOW_FALLBACK = '야옹 야옹';
 const DEV_NOTICE_MS = 10000;   // 최초 1회
-const TOAST_MS = 4000;         // upstream 토스트와 같은 시간
 
 // 대화 영역 위에 뜨는 카드 스택: 안내 카드(항상 맨 위) + 반응 카드(최신이 위).
 // key로 문구·회차가 바뀌면 카드를 새로 만들어, 닫았던 안내도 새 상태면 다시 보이게 한다.
@@ -55,6 +55,8 @@ export default function ReactionStack({ stack }: { stack: Stack }) {
       {/* 앱 업데이트 재시작 전 확인(D-030): 쓰던 글은 앱을 끄면 사라진다. 보내는 중이면 끝날 때까지 적용하지 않는다 */}
       {update?.confirming && !install && <NoticeCard key="update-confirm" text={UPDATE_DRAFT_NOTICE}
         action={{ label: '업데이트', onClick: () => { if (!sending) update.confirm(); } }} onClose={update.cancel} />}
+      {/* 친구 초대(사용자 명세 2026-12-07): 응답 없이 끝난 받은 초대 — 만료는 닫을 때까지, 철회는 일반 토스트 시간 뒤 닫힘 */}
+      <InviteToasts />
       {toast && <NoticeCard key={toast.id} text={toast.text} showMs={TOAST_MS} />}
       {notice && <NoticeCard key={notice} text={notice} />}
       {/* 플리(D-053): 추가 알림(로비 전원)·랜덤 결과(본인) 카드. 5초 뒤 useChatView가 뺀다 */}

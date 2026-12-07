@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { OVERLAY_HEIGHT, useUi, type ChatHeight, type Settings, type Side, type Theme } from '../state/UiContext';
 import { useChat } from '../hooks/useChatView';
 import { useChest } from '../hooks/useAutoChest';
@@ -8,6 +8,7 @@ import { gameStateLabel, STATE_LABEL } from '../chat/autoChest';
 import { BLOCKS_UNAVAILABLE, NO_BLOCKED_USERS } from '../chat/messages';
 import { PLAY_FEATURES } from '../chat/play';
 import Cat from './Cat';
+import FriendList from './FriendList';
 import styles from './Drawer.module.css';
 
 // 앱 버전은 main의 app.getVersion()(package.json의 version)이다. '앱 업데이트' 배지로 늘 보인다(설치 버전).
@@ -52,6 +53,16 @@ function Seg<T extends string>({ options, value, onChange }: { options: Option<T
 
 function Switch({ on, label, onToggle, disabled }: { on: boolean; label: string; onToggle: () => void; disabled?: boolean }) {
   return <button className={on ? `${styles.sw} ${styles.on}` : styles.sw} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={onToggle} />;
+}
+
+// 접는 섹션(친구 목록·차단 목록, 사용자 명세 2026-12-01): 제목 줄 전체가 토글이고 오른쪽 화살표가 펼침/접힘을 보여 준다
+function Section({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <section className={styles.sec}>
+      <h3><button className={styles.shead} aria-expanded={open} onClick={onToggle}>{title}<span className={styles.chev} aria-hidden="true" /></button></h3>
+      {open && children}
+    </section>
+  );
 }
 
 export default function Drawer() {
@@ -106,6 +117,14 @@ export default function Drawer() {
   }, [overlays.drawerOpen, refreshGame]);
   const gameRunning = chest?.game?.running === true;
   const gameBlocked = !chest?.game?.found || chestBusy || !!chest?.progress;
+  // 친구 목록·차단 목록 접기: 기억하지 않고 드로어를 열 때마다 친구 펼침 · 차단 접힘으로 시작한다(사용자 결정 2026-12-01)
+  const [friendsOpen, setFriendsOpen] = useState(true);
+  const [blocksOpen, setBlocksOpen] = useState(false);
+  useEffect(() => {
+    if (!overlays.drawerOpen) return;
+    setFriendsOpen(true);
+    setBlocksOpen(false);
+  }, [overlays.drawerOpen]);
   // 드로어가 대화 영역(입력창 제외) 바닥까지 꽉 차면 하단 둥근 모서리를 없앤다 — 뒤 패널이 모서리로 비치지 않게(70%·50%의 .full과 같은 규칙).
   // 꽉 차는지는 모니터 세로 길이·내용(차단 목록 등)에 따라 달라 크기가 바뀔 때마다 다시 본다(사용자 결정, 2026-11-17)
   const aside = useRef<HTMLElement>(null);
@@ -186,7 +205,7 @@ export default function Drawer() {
           </div>
         </div>
       )}
-      {/* 구분선은 프로필↔앱 업데이트, 앱 업데이트↔설정, 설정 영역↔차단 목록 3개. 상자 카드는 자체 배경이 구분 역할.
+      {/* 구분선은 프로필↔앱 업데이트, 앱 업데이트↔설정, 설정 영역↔친구·차단 목록 3개. 상자 카드는 자체 배경이 구분 역할.
           켜기 = 설치돼 있으면 플래그만, 아니면 카운트다운 후 설치(재적용 포함), 끄기 = 플래그 삭제(D-019) */}
       <div className={styles.chest}>
         <span className={styles.cicon}>📦</span>
@@ -221,16 +240,26 @@ export default function Drawer() {
         ))}
       </div>
       <div className={styles.divider} />
-      {/* 차단 목록(D-033): 앱에서 차단한 사람(이름은 닉네임 반영). 해제하면 목록·대화에 다시 보인다 */}
-      <h3>차단 목록</h3>
-      {!blocksReady ? <p className={styles.bnote}>{BLOCKS_UNAVAILABLE}</p>
-        : blockedUsers.length === 0 ? <p className={styles.bnote}>{NO_BLOCKED_USERS}</p>
-        : blockedUsers.map((u) => (
-          <div key={u.id} className={styles.set}>
-            <span className={styles.bname}>{u.name}</span>
-            <button className={styles.bbtn} onClick={() => void setBlocked(u.id, false)}>차단 해제</button>
-          </div>
-        ))}
+      {/* 친구 목록(feat/lobby-invite): 차단 목록 바로 위. 온라인인 Steam 친구(차단 제외, 캣톡 ON 먼저) */}
+      <Section title="친구 목록" open={friendsOpen} onToggle={() => setFriendsOpen((v) => !v)}>
+        <FriendList />
+      </Section>
+      {/* 차단 목록(D-033): 앱에서 차단한 사람(이름은 닉네임 반영). 해제하면 목록·대화에 다시 보인다.
+          3행까지 보이고 넘치면 목록 안에서 스크롤한다(사용자 결정 2026-12-01) */}
+      <Section title="차단 목록" open={blocksOpen} onToggle={() => setBlocksOpen((v) => !v)}>
+        {!blocksReady ? <p className={styles.bnote}>{BLOCKS_UNAVAILABLE}</p>
+          : blockedUsers.length === 0 ? <p className={styles.bnote}>{NO_BLOCKED_USERS}</p>
+          : (
+            <div className={`thin-scroll ${styles.blist}`}>
+              {blockedUsers.map((u) => (
+                <div key={u.id} className={styles.set}>
+                  <span className={styles.bname}>{u.name}</span>
+                  <button className={styles.bbtn} onClick={() => void setBlocked(u.id, false)}>차단 해제</button>
+                </div>
+              ))}
+            </div>
+          )}
+      </Section>
       {/* 버그 신고·요청 사항(D-050): 앱 가운데 모달 → Discord 포럼. 웹훅이 없는 빌드(dev 등)는 비활성. 브라우저 dev엔 없다 */}
       {window.catTalk && (
         <div className={styles.report}>

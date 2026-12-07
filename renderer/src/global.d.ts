@@ -20,6 +20,11 @@ interface Window {
       openPreview(): Promise<{ ok: boolean }>;
       submit(args: { kind: 'bug' | 'request'; title: string; body: string; conn: string }): Promise<{ ok: boolean; reason?: string }>;
     };
+    // 받은 초대 '받음'(보안 수정 2026-12-03): 창이 실제로 보이는지(최소화·숨김·화면 잠금이면 false)
+    windowShown: {
+      get(): Promise<boolean>;
+      onChange(cb: (shown: boolean) => void): () => void;
+    };
     onExpand(cb: () => void): () => void;
     display: {
       info(): Promise<import('./hooks/useDisplays').DisplayInfo>;

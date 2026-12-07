@@ -38,6 +38,8 @@ const ERROR_TEXT: Record<string, string> = {
 
 // 드로어 차단 목록(D-033). 문구는 업스트림 원본 UI(ui/index.html·app.js)의 것
 export const NO_BLOCKED_USERS = '차단한 사용자가 없습니다.';
+// 친구 목록(feat/lobby-invite 2인 실측 베타): 온라인인 Steam 친구가 없을 때(차단 목록 빈 문구와 같은 꼴)
+export const NO_FRIENDS = '온라인인 친구가 없습니다.';
 export const BLOCKS_UNAVAILABLE = '차단 목록을 확인할 수 없어 상대 대화를 보류합니다. 연결 상태 새로고침 후 다시 확인해 주세요.';
 
 // 경고를 끈 채 '@이름 경고!'를 입력했을 때(사용자 결정: 보내지 않고 안내, 글은 입력창에 남긴다)
@@ -45,6 +47,14 @@ export const WARN_OFF = '경고가 꺼져 있습니다. 드로어 > 플레이에
 // 칭찬도 같다(1.0.8). 자기 자신을 칭찬하려 하면 쓰지 않고 안내만 한다(사용자 명세, 글은 입력창에 남긴다)
 export const PRAISE_OFF = '칭찬이 꺼져 있습니다. 드로어 > 플레이에서 켤 수 있습니다.';
 export const PRAISE_SELF = '본인은 칭찬할 수 없습니다.';
+
+// 친구 초대 입장 전 로비 확인 실패(사용자 명세·결정 2026-12-07). 실패하면 게임은 지금 로비에 그대로 있다
+export const JOIN_FAILED: Record<string, string> = {
+  closed: '로비가 닫혔어요',
+  full: '로비가 가득 찼어요',
+  kicked: '이 로비에는 들어갈 수 없어요',
+  unchecked: '로비를 확인하지 못했어요',
+};
 
 export const PROFILE_OPENING = 'Steam 프로필을 여는 중입니다.';
 export const TRADE_OPENING = 'Steam 교환 페이지를 여는 중입니다.';
