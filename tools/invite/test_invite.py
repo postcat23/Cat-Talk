@@ -303,14 +303,38 @@ check("scan: 키 없으면 off", rows[str(IDLE_F)]["status"] == "off", rows[str(
 check("scan: 로비는 RP steam_player_group에서", rows[str(GUEST)]["lobby"] == LOBBY_G, rows[str(GUEST)])
 check("scan: RP가 없으면 GameInfo 로비", rows[str(IDLE_F)]["lobby"] == LOBBY_G, rows[str(IDLE_F)])
 check("scan: 처음 본 친구 기록(가명)", any(f.get("friend") == si.alias(GUEST) for f in logged("invite_friend_seen")))
-# 다른 게임이 Steam '현재 게임'으로 잡혀 있어도 캣톡 키가 보이면 ON(키는 캣톡만 쓴다). 로비는 여전히 쓰지 않는다
+# 다른 게임이 Steam '현재 게임'으로 잡혀 있어도 캣톡 키가 보이면 ON(키는 캣톡만 쓴다). 그 RP는 봉고캣 것이라(캣톡 키는 봉고캣 앱으로만 쓴다)
+# 로비도 RP에서 읽는다 — 1.1.0 핫픽스(사용자 결정 2026-12-07): 봉고캣과 다른 게임(미니 코지 룸)을 같이 켠 친구에게 [참가]가 안 뜨던 문제.
+# GameInfo 로비는 Steam이 알려 준 '현재 게임'(다른 게임)의 것이라 여전히 쓰지 않는다
 host_steam.rp[(AWAY_F, si.KEY)] = f"v1|{CLOCK.srv}|3"
+host_steam.rp[(AWAY_F, "steam_player_group")] = "%X" % (int(LOBBY_G) & 0xFFFFFFFF)   # 봉고캣 RP(키 4개 = 봉고캣 3 + 캣톡, 실측)
 CLOCK.advance(2.5)
 tick((host, host_live))
 rows = {r["id"]: r for r in host_events.take("invite_state")[-1]["friends"]}
-check("scan: 다른 게임 친구도 캣톡 키가 있으면 ON(로비는 없음)", rows[str(AWAY_F)]["status"] == "on" and rows[str(AWAY_F)]["lobby"] == "",
+check("scan: 다른 게임 친구도 캣톡 키가 있으면 ON, 로비는 그 RP(steam_player_group)에서", rows[str(AWAY_F)]["status"] == "on"
+      and rows[str(AWAY_F)]["lobby"] == LOBBY_G, rows[str(AWAY_F)])
+check("scan: 그 로비 변화 기록은 via=key·가명만", logged("invite_friend_lobby", friend=si.alias(AWAY_F), after=si.alias(LOBBY_G), via="key"),
+      logged("invite_friend_lobby", friend=si.alias(AWAY_F)))
+host_steam.rp.pop((AWAY_F, "steam_player_group"))
+CLOCK.advance(2.5)
+tick((host, host_live))
+rows = {r["id"]: r for r in host_events.take("invite_state")[-1]["friends"]}
+check("scan: 캣톡 키가 있어도 RP 로비 키가 없으면 다른 게임의 GameInfo 로비는 쓰지 않는다", rows[str(AWAY_F)]["lobby"] == "",
       rows[str(AWAY_F)])
+host_steam.rp[(AWAY_F, "connect")] = "%X" % (int(LOBBY_G) & 0xFFFFFFFF)
+CLOCK.advance(2.5)
+tick((host, host_live))
+rows = {r["id"]: r for r in host_events.take("invite_state")[-1]["friends"]}
+check("scan: 캣톡 키 + RP connect만 있어도 로비를 읽는다", rows[str(AWAY_F)]["lobby"] == LOBBY_G, rows[str(AWAY_F)])
+host_steam.rp.pop((AWAY_F, "connect"))
 host_steam.rp.pop((AWAY_F, si.KEY))
+host_steam.rp[(AWAY_F, "steam_player_group")] = "C0FFEE"   # 처음 상태로(다른 게임의 Steam 공용 키)
+CLOCK.advance(2.5)
+tick((host, host_live))
+rows = {r["id"]: r for r in host_events.take("invite_state")[-1]["friends"]}
+check("scan: 캣톡 키가 사라지면 다른 게임 친구의 RP 공용 키는 다시 쓰지 않는다", rows[str(AWAY_F)]["lobby"] == ""
+      and rows[str(AWAY_F)]["status"] == "off", rows[str(AWAY_F)])
+check("scan: Steam이 봉고캣으로 알려 준 친구의 기록은 via=game", any(f.get("via") == "game" for f in logged("invite_friend_seen")))
 first_value = host_steam.rp[(HOST, si.KEY)]
 CLOCK.advance(10)
 tick((host, host_live))
