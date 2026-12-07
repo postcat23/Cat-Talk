@@ -9,6 +9,7 @@ import { BLOCKS_UNAVAILABLE, NO_BLOCKED_USERS } from '../chat/messages';
 import { PLAY_FEATURES } from '../chat/play';
 import Cat from './Cat';
 import FriendList from './FriendList';
+import InvitePreviewButtons from './InvitePreviewButtons';
 import styles from './Drawer.module.css';
 
 // 앱 버전은 main의 app.getVersion()(package.json의 version)이다. '앱 업데이트' 배지로 늘 보인다(설치 버전).
@@ -243,6 +244,7 @@ export default function Drawer() {
       {/* 친구 목록(feat/lobby-invite): 차단 목록 바로 위. 온라인인 Steam 친구(차단 제외, 캣톡 ON 먼저) */}
       <Section title="친구 목록" open={friendsOpen} onToggle={() => setFriendsOpen((v) => !v)}>
         <FriendList />
+        <InvitePreviewButtons />
       </Section>
       {/* 차단 목록(D-033): 앱에서 차단한 사람(이름은 닉네임 반영). 해제하면 목록·대화에 다시 보인다.
           3행까지 보이고 넘치면 목록 안에서 스크롤한다(사용자 결정 2026-12-01) */}
