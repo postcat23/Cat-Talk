@@ -520,6 +520,12 @@ class Sidecar:
                 elif event.get("type") == "join_open":
                     ok = self.invite.open_join(event)   # 입장 URL은 main이 연다(사이드카 알림)
                     mark("invite_join_push", ok=ok)
+                elif event.get("type") == "join_failed":
+                    ok = self.invite.add_join_failed(event)   # 입장 전 확인 실패 → 다음 view에서 렌더러가 안내(사용자 명세 2026-12-07)
+                    mark("invite_join_failed", reason=event.get("reason") if ok else "bad", source=event.get("source"))
+                elif event.get("type") == "invite_ended":
+                    ok = self.invite.add_toast(event)   # 응답 없이 끝난 받은 초대 → 상단 지속 토스트(사용자 명세 2026-12-07)
+                    mark("invite_toast_added", kind=event.get("kind") if ok else "bad")
                 elif event.get("type") == "result":
                     if str(event.get("id", "")).startswith(CATTALK_ID):
                         self.warn_result(event)   # 경고 멤버 데이터 쓰기 결과(채팅 전송 결과가 아니다)
@@ -812,6 +818,10 @@ class Sidecar:
             hidden = self.invite_hidden()
             result["friends"] = self.invite.rows(self.service.state, hidden)
             result["invites"] = self.invite.invites(self.service.state, hidden)
+            # 초대 UX(사용자 명세 2026-12-07): 끝난 초대 토스트(닫을 때까지)와, 검색이 아닐 때 입장 전 확인 실패(한 번만 받아 간다)
+            result["invite_toasts"] = self.invite.toast_rows(hidden)
+            if not query:
+                result["invite_join_failed"] = self.invite.take_join_failed()
             return result
         if action == "open_steam_profile":
             # 대상 검증과 URI 생성만 한다. 실제로 여는 일은 Electron main이 맡는다.
@@ -974,7 +984,7 @@ class Sidecar:
             if self.closed:
                 raise ValueError("block_unavailable")
             self.service.set_blocked(args.get("steam_id"), args.get("blocked"), args.get("account"))
-        elif action in ("friend_invite", "friend_join", "invite_answer"):
+        elif action in ("friend_invite", "friend_join", "invite_answer", "invite_toast_join"):
             # 친구 목록 [초대]·[참가]와 받은 초대 모달 [참가]·[거절](feat/lobby-invite 2인 실측 베타). 검증 뒤 worker 명령으로 넘긴다.
             # 결과는 비동기다 — 응답 대기·모달은 다음 view에, 자세한 기록은 worker.log invite_*에 남는다
             state = self.service.state
@@ -991,6 +1001,9 @@ class Sidecar:
             # 받은 초대 모달이 실제로 1초 넘게 보였다(렌더러 — 패널 펼침·창 보임·가림 없음). 이때만 worker가 '받음'을 보낸다
             # (보안 수정 2026-12-03). 결과는 늘 ok — 보여 줄 수 없는 초대면 조용히 무시한다
             self.invite_ops(self.invite.seen(args.get("nonce"), self.service.state, self.invite_hidden()))
+        elif action == "invite_toast_close":
+            # 끝난 초대 토스트 닫기(묶음은 id 전부, 사용자 명세 2026-12-07). 결과는 늘 ok — 없는 id는 무시한다
+            mark("invite_toast_closed", count=self.invite.close_toasts(args.get("ids")))
         elif action == "invite_dismiss":
             # 받은 초대 모달을 Esc로 닫음 — 응답을 보내지 않는다(보낸 쪽은 만료로 풀린다). worker는 초대를 잊고 세션을 정리한다
             self.invite_ops(self.invite.dismiss(args.get("nonce"), self.service.state))

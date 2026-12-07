@@ -342,9 +342,9 @@ status = host.command(host_live, {"op": "send", "to": str(GUEST)})
 out = logged("invite_out_invite")
 check("send: 접수", status == "accepted" and out, status)
 nonce = out[0]["nonce"] if out else ""
-check("send: 만료 = 서버 시각 + 10초", out and out[0]["exp"] == CLOCK.srv + si.INVITE_TTL, out)
+check("send: 만료 = 서버 시각 + 30초(INVITE_TTL)", out and out[0]["exp"] == CLOCK.srv + si.INVITE_TTL, out)
 tick((host, host_live))
-check("send: 응답 대기 중이 view 상태에 실린다", host_events.take("invite_state")[-1]["outgoing"] == [{"to": str(GUEST), "nonce": nonce}])
+check("send: 응답 대기 중이 view 상태에 실린다", host_events.take("invite_state")[-1]["outgoing"] == [{"to": str(GUEST), "nonce": nonce, "seen": False}])
 check("send: 대기 중 같은 친구에게 또 보내면 busy", host.command(host_live, {"op": "send", "to": str(GUEST)}) == "busy")
 tick((guest, guest_live))
 incoming = guest_events.take("invite_state")[-1]["incoming"]
@@ -374,7 +374,7 @@ tick((guest, guest_live))
 check("guest: 사전 점검 기록(성공·타입)", logged("invite_join_precheck", success=1, type="private"))
 opened = guest_events.take("join_open")
 check("guest: 입장 열기 = steam://joinlobby/앱/로비/호스트", opened == [{"type": "join_open",
-      "uri": f"steam://joinlobby/{si.APP_ID}/{LOBBY_H}/{HOST}"}], opened)
+      "uri": f"steam://joinlobby/{si.APP_ID}/{LOBBY_H}/{HOST}", "toast": None}], opened)
 guest_live.set(GUEST, "", [])
 CLOCK.advance(0.5)
 tick((guest, guest_live))
@@ -401,9 +401,9 @@ LOGS.clear()
 host.command(host_live, {"op": "send", "to": str(GUEST)})
 nonce = logged("invite_out_invite")[0]["nonce"]
 tick((guest, guest_live))
-CLOCK.advance(10)
+CLOCK.advance(si.INVITE_TTL)
 tick((host, host_live))
-check("expire: 10초 뒤 만료 기록·만료 알림 보냄", logged("invite_out_expired", nonce=nonce)
+check("expire: 30초 뒤 만료 기록·만료 알림 보냄", logged("invite_out_expired", nonce=nonce)
       and host_steam.sent[-1][1] == {"t": "expired", "n": nonce})
 tick((guest, guest_live))
 check("expire: 손님 쪽 초대도 사라진다(모달 닫힘)", not guest.incoming and guest_events.take("invite_state")[-1]["incoming"] == [])
@@ -417,7 +417,7 @@ late_steam.names = {HOST: "호스트"}
 host.command(host_live, {"op": "send", "to": str(GUEST)})
 nonce = logged("invite_out_invite")[0]["nonce"]
 tick((late, late_live))
-CLOCK.advance(10)
+CLOCK.advance(si.INVITE_TTL)
 tick((host, host_live))   # 호스트는 만료
 late_steam.inbox.clear()   # 만료 알림이 늦게 도착한다고 본다
 status = late.command(late_live, {"op": "answer", "nonce": nonce, "answer": "accept"})
@@ -506,27 +506,43 @@ published = recv_events.take("invite_state")
 check("drop: 유령 초대는 사이드카로 발행하지 않는다(모달에 안 뜸)", published and published[-1]["incoming"] == [], published[-1:])
 CLOCK.advance(si.INVITE_TTL)
 tick((recv, recv_live))
-check("drop: 세션은 무시한 초대와 같은 시각(초대 만료·수락 10초 뒤)에 닫힌다 - 닫히는 시각으로 차단이 드러나지 않게",
-      len(recv_steam.closed) == closed + 1 and "5e55a001" not in recv.incoming and logged("invite_session_closed", reason="no_invite"))
+check("drop: 세션은 무시한 초대와 같은 시각(초대 만료 때)에 같은 경로로 닫힌다 - 닫히는 시각으로 차단이 드러나지 않게",
+      len(recv_steam.closed) == closed + 1 and "5e55a001" not in recv.incoming and logged("invite_session_closed", reason="expired")
+      and logged("invite_in_ended", nonce="5e55a001", reason="expired", ghost=True))
 closed = len(recv_steam.closed)
 session_request(recv, recv_steam, HOST)
 invite_to_recv("5e55a002", CLOCK.srv + 10)
 tick((recv, recv_live))
 check("shown: '받음'을 보내고 그 세션은 믿는다", recv.command(recv_live, {"op": "shown", "nonce": "5e55a002"}) == "accepted"
       and recv_steam.sent[-1][1] == {"t": "ack", "n": "5e55a002", "st": CLOCK.srv} and HOST not in recv.sessions)
-host_steam.invite_send(RECV, {"t": "cancel", "n": "5e55a002"})    # '받음' 직후 거두기 - 캣톡은 cancel을 보내지 않는다
-host_steam.invite_send(RECV, {"t": "expired", "n": "5e55a002"})   # 만료 알림으로 모달을 곧바로 닫으려 함
+recv_events.take("invite_ended")
+host_steam.invite_send(RECV, {"t": "cancel", "n": "5e55a002"})    # '받음' 직후 거두기(12-07부터 캣톡도 보낸다 — 로비를 떠남)
+host_steam.invite_send(RECV, {"t": "expired", "n": "5e55a002"})   # 이미 끝난 초대의 만료 알림
 tick((recv, recv_live))
-check("보여 준 초대: cancel이나 '만료' 알림으로는 빼지 않는다(내 시계로 만료될 때까지 모달 유지)", "5e55a002" in recv.incoming
-      and logged("invite_in_closed_by_host", nonce="5e55a002", kept=True) and len(recv_steam.closed) == closed)
-CLOCK.advance(11)
-tick((recv, recv_live))
-check("보여 준 초대가 만료돼도 바로 닫지 않는다(보내던 응답이 버려지지 않게)", len(recv_steam.closed) == closed
-      and logged("invite_in_expired", nonce="5e55a002", shown=True) and HOST in recv.linger)
+ended = recv_events.take("invite_ended")
+check("보여 준 초대도 보낸 사람의 취소로 끝내고 철회 토스트를 올린다(모달을 곧바로 닫아도 사용자는 초대를 안다)",
+      "5e55a002" not in recv.incoming and [e["kind"] for e in ended] == ["withdrawn"]
+      and logged("invite_in_ended", nonce="5e55a002", reason="cancelled", shown=True), ended)
+check("보여 준 초대가 끝나도 바로 닫지 않는다(보내던 응답이 버려지지 않게)", len(recv_steam.closed) == closed and HOST in recv.linger)
 CLOCK.advance(si.SESSION_GRACE)
 tick((recv, recv_live))
 check("끝난 초대의 세션은 10초 뒤 닫는다", recv_steam.closed[-1] == HOST and logged("invite_session_closed", reason="finished")
       and HOST not in recv.linger)
+session_request(recv, recv_steam, HOST)
+invite_to_recv("5e55a014", CLOCK.srv + 10)
+tick((recv, recv_live))
+recv.command(recv_live, {"op": "shown", "nonce": "5e55a014"})
+closed = len(recv_steam.closed)
+recv_events.take("invite_ended")
+CLOCK.advance(10)
+tick((recv, recv_live))
+ended = recv_events.take("invite_ended")
+check("보여 준 초대가 내 시계로 만료되면 만료 토스트를 올리고 바로 닫지는 않는다", [e["kind"] for e in ended] == ["expired"]
+      and logged("invite_in_ended", nonce="5e55a014", reason="expired", shown=True) and len(recv_steam.closed) == closed
+      and HOST in recv.linger, ended)
+CLOCK.advance(si.SESSION_GRACE)
+tick((recv, recv_live))
+check("그 세션도 10초 뒤 닫는다", len(recv_steam.closed) == closed + 1)
 session_request(recv, recv_steam, HOST)
 invite_to_recv("5e55a004", CLOCK.srv + 10)
 tick((recv, recv_live))
@@ -569,12 +585,13 @@ tick((recv, recv_live))
 check("'만료' 알림: 그 초대를 보낸 사람이 아니면 무시한다", "5e55a007" in recv.incoming)
 host_steam.invite_send(RECV, {"t": "expired", "n": "5e55a007"})
 tick((recv, recv_live))
-check("'만료' 알림: 보이기 전 초대는 보낸 사람의 알림으로 빼고 세션을 닫는다", "5e55a007" not in recv.incoming
-      and recv_steam.closed[-1] == HOST and logged("invite_session_closed", reason="closed_by_host"))
+check("'만료' 알림: 보이기 전 초대는 보낸 사람의 알림으로 만료로 끝내고 세션을 닫는다", "5e55a007" not in recv.incoming
+      and recv_steam.closed[-1] == HOST and logged("invite_session_closed", reason="expired")
+      and logged("invite_in_ended", nonce="5e55a007", reason="expired", shown=False))
 session_request(recv, recv_steam, HOST)
 invite_to_recv("5e55a008", CLOCK.srv + 10 ** 9)
 tick((recv, recv_live))
-check("exp 상한: 먼 미래 초대도 대기 시간(10초)까지만 둔다", recv.incoming.get("5e55a008", {}).get("exp") == CLOCK.srv + si.INVITE_TTL,
+check("exp 상한: 먼 미래 초대도 대기 시간(30초)까지만 둔다", recv.incoming.get("5e55a008", {}).get("exp") == CLOCK.srv + si.INVITE_TTL,
       recv.incoming.get("5e55a008"))
 recv.command(recv_live, {"op": "drop", "nonce": "5e55a008"})
 CLOCK.advance(si.INVITE_TTL)
@@ -672,7 +689,7 @@ recv.command(recv_live, {"op": "send", "to": str(HOST)})
 CLOCK.advance(9)
 tick((recv, recv_live))
 check("내 초대가 응답을 기다리는 동안은 닫을 시각이 지나도 닫지 않는다", len(recv_steam.closed) == closed)
-CLOCK.advance(1)
+CLOCK.advance(si.INVITE_TTL - 9)
 tick((recv, recv_live))
 check("내 초대가 끝나 '만료'를 보낸 그 틱에는 닫지 않는다(알림이 버려지지 않게)", len(recv_steam.closed) == closed
       and recv_steam.sent[-1][1]["t"] == "expired")
@@ -878,6 +895,196 @@ check("guard: 친구가 아닌 요청은 가드 판정 전에 거절(기존 그�
       and logged("invite_session_request", friend=False, accepted=False))
 FakeSteam.network.pop(SHY)
 
+# ── 초대 UX(사용자 명세 2026-12-07): 보낸 쪽 취소·초대자 이탈·같은 로비 카드·끝난 초대 토스트·입장 전 확인·'봤어요' ──
+LOGS.clear()
+SND, SND2, RCV2 = 76561198000000021, 76561198000000022, 76561198000000023
+LOBBY_X = lobby_from_account(0x0FEDC0BA)   # 다른 로비
+snd_steam, snd, snd_live, snd_events, snd_stop = make(SND, LOBBY_H, [SND])
+snd2_steam, snd2, snd2_live, snd2_events, _ = make(SND2, LOBBY_H, [SND2])
+rcv_steam, rcv, rcv_live, rcv_events, _ = make(RCV2, LOBBY_G, [RCV2])
+for steam, others in ((snd_steam, [RCV2]), (snd2_steam, [RCV2]), (rcv_steam, [SND, SND2])):
+    steam.relationships = {o: 3 for o in others}
+    steam.friends_list = list(others)
+rcv_steam.names = {SND: "보낸이", SND2: "둘째"}
+tick((snd, snd_live), (snd2, snd2_live), (rcv, rcv_live))
+
+
+def sent_nonce(agent, live, to=RCV2):
+    status = agent.command(live, {"op": "send", "to": str(to)})
+    return logged("invite_out_invite")[-1]["nonce"] if status == "accepted" else None
+
+
+def kinds(events):
+    return [e["kind"] for e in events.take("invite_ended")]
+
+
+n1 = sent_nonce(snd, snd_live)
+tick((rcv, rcv_live))
+check("ux: 받은 초대 view에 로비 ID가 실린다(렌더러가 같은 로비 초대를 카드로 묶는다)",
+      [i["lobby"] for i in rcv_events.take("invite_state")[-1]["incoming"]] == [LOBBY_H])
+rcv.command(rcv_live, {"op": "shown", "nonce": n1})
+tick((snd, snd_live))
+check("ux: 상대가 '받음'을 보내면 응답 대기에 seen(렌더러 '봤어요')",
+      snd_events.take("invite_state")[-1]["outgoing"] == [{"to": str(RCV2), "nonce": n1, "seen": True}])
+snd_live.set(SND, LOBBY_X, [SND])   # 보낸 쪽이 다른 로비로 옮김
+tick((snd, snd_live))
+check("ux: 보낸 쪽이 로비를 떠난 직후(LEAVE_GRACE 전)에는 아직 취소하지 않는다(순단 오취소 방지)",
+      not logged("invite_out_cancel") and snd.outgoing[n1]["result"] is None and snd.outgoing[n1]["away"] is not None)
+CLOCK.advance(2)
+snd_live.set(SND, LOBBY_H, [SND])   # 순단: 3초 안에 돌아옴
+tick((snd, snd_live))
+check("ux: 3초 안에 그 로비로 돌아오면 취소하지 않고 다시 센다", not logged("invite_out_cancel") and snd.outgoing[n1]["away"] is None)
+snd_live.set(SND, LOBBY_X, [SND])
+tick((snd, snd_live))
+CLOCK.advance(2)
+tick((snd, snd_live))
+check("ux: 다시 떠난 지 3초 전이면(처음 떠난 지는 4초) 아직 취소하지 않는다", not logged("invite_out_cancel"))
+CLOCK.advance(si.LEAVE_GRACE - 2)
+tick((snd, snd_live))
+check("ux: 떠난 상태가 LEAVE_GRACE를 넘기면 'cancel'을 보내고 응답 대기를 푼다", snd_steam.sent[-1][1] == {"t": "cancel", "n": n1}
+      and logged("invite_out_cancel", nonce=n1) and logged("invite_out_cancel", nonce=n1)[-1]["away_ms"] >= si.LEAVE_GRACE * 1000
+      and snd_events.take("invite_state")[-1]["outgoing"] == [])
+kinds(rcv_events)
+tick((rcv, rcv_live))
+check("ux: 받은 쪽은 그 초대를 철회로 끝내고 토스트(withdrawn)를 올린다", n1 not in rcv.incoming and kinds(rcv_events) == ["withdrawn"]
+      and logged("invite_in_ended", nonce=n1, reason="cancelled"))
+snd_live.set(SND, LOBBY_H, [SND])
+tick((snd, snd_live))
+# 같은 로비 초대 둘 — 한 명이 떠나도 카드는 남고(토스트 없음), 마지막 초대가 만료되면 만료 토스트
+LOGS.clear()
+a = sent_nonce(snd, snd_live)
+CLOCK.advance(1)
+b = sent_nonce(snd2, snd2_live)
+tick((rcv, rcv_live))
+check("ux: 같은 로비 초대 두 개가 먼저 온 순서로 실린다", [i["nonce"] for i in rcv_events.take("invite_state")[-1]["incoming"]] == [a, b])
+snd_steam.invite_send(RCV2, {"t": "cancel", "n": b})   # 다른 사람의 초대 번호로 취소
+tick((rcv, rcv_live))
+check("ux: 그 초대를 보낸 사람이 아니면 취소를 무시한다", b in rcv.incoming)
+snd2_live.set(SND2, "", [])   # 둘째 초대자가 로비를 나감
+tick((snd2, snd2_live))
+CLOCK.advance(si.LEAVE_GRACE)
+tick((snd2, snd2_live))
+kinds(rcv_events)
+tick((rcv, rcv_live))
+check("ux: 같은 로비 카드에 초대자가 남아 있으면 한 명이 취소해도 토스트를 올리지 않는다", b not in rcv.incoming and a in rcv.incoming
+      and kinds(rcv_events) == [])
+CLOCK.advance(si.INVITE_TTL)
+tick((rcv, rcv_live))
+ended = rcv_events.take("invite_ended")
+check("ux: 카드의 마지막 초대가 만료되면 만료 토스트(그 초대자·로비·초대자 ID)",
+      [(e["kind"], e["from"], e["lobby"], e["host"]) for e in ended] == [("expired", str(SND), LOBBY_H, str(SND))], ended)
+check("ux: 활동을 숨겨 그 로비에 보인 적 없는 초대자는 스캔으로 철회하지 않았다(만료까지 남음)", not logged("invite_in_ended", reason="left"))
+snd2_live.set(SND2, LOBBY_H, [SND2])
+tick((snd, snd_live), (snd2, snd2_live))
+# 스캔에서 그 로비에 보이던 초대자가 옮기면 취소 신호가 없어도 철회
+rcv_steam.games = {SND: (si.APP_ID, "0")}
+rcv_steam.rp[(SND, "steam_player_group")] = "%X" % (int(LOBBY_H) & 0xFFFFFFFF)
+LOGS.clear()
+c = sent_nonce(snd, snd_live)
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+check("ux: 스캔에서 초대자가 그 로비에 보이면 기억한다", rcv.incoming.get(c, {}).get("seen_in") is True)
+rcv_steam.rp[(SND, "steam_player_group")] = "%X" % (int(LOBBY_X) & 0xFFFFFFFF)
+kinds(rcv_events)
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+check("ux: 초대자가 그 로비에 안 보인 첫 스캔에서는 아직 철회하지 않는다(순단 오취소 방지)", c in rcv.incoming
+      and rcv.incoming[c]["gone"] is not None and kinds(rcv_events) == [])
+rcv_steam.rp[(SND, "steam_player_group")] = "%X" % (int(LOBBY_H) & 0xFFFFFFFF)   # 순단: 다음 스캔에 다시 보임
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+check("ux: 3초 안에 그 로비에 다시 보이면 철회하지 않고 다시 센다", c in rcv.incoming and rcv.incoming[c]["gone"] is None)
+rcv_steam.rp[(SND, "steam_player_group")] = "%X" % (int(LOBBY_X) & 0xFFFFFFFF)
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+check("ux: 안 보인 지 2초(다음 스캔)에는 아직 남는다", c in rcv.incoming and kinds(rcv_events) == [])
+CLOCK.advance(si.FRIEND_SCAN)
+tick((rcv, rcv_live))
+check("ux: 그 로비에 보이던 초대자가 LEAVE_GRACE 넘게 안 보이면 철회(취소 신호 없이도)", c not in rcv.incoming
+      and kinds(rcv_events) == ["withdrawn"] and logged("invite_in_ended", nonce=c, reason="left"))
+rcv_steam.games, rcv_steam.rp = {}, {k: v for k, v in rcv_steam.rp.items() if k[0] != SND}
+CLOCK.advance(si.INVITE_TTL)
+tick((snd, snd_live), (snd2, snd2_live), (rcv, rcv_live))
+# 카드 답: 같은 로비 두 초대에 한 번에 [참가] — 둘 다 응답, 입장 확인은 한 번
+LOGS.clear()
+d = sent_nonce(snd, snd_live)
+e = sent_nonce(snd2, snd2_live)
+tick((rcv, rcv_live))
+rcv_steam.requested.clear()
+status = rcv.command(rcv_live, {"op": "answer", "nonces": [d, e], "answer": "accept"})
+replies = [p for _, p in rcv_steam.sent[-2:]]
+check("ux: 카드 [참가] → 카드의 초대 전부에 accept, 입장 확인은 한 번", status == "accepted" and sorted(p["n"] for p in replies) == sorted([d, e])
+      and all(p["t"] == "accept" for p in replies) and rcv_steam.requested == [LOBBY_H] and len(logged("invite_join_start")) == 1, replies)
+kinds(rcv_events)
+CLOCK.advance(si.INVITE_TTL)
+tick((rcv, rcv_live))
+check("ux: 답한 초대는 만료 토스트를 올리지 않는다", kinds(rcv_events) == [])
+rcv.precheck = None
+tick((snd, snd_live), (snd2, snd2_live))
+snd2_live.set(SND2, LOBBY_X, [SND2])
+tick((snd2, snd2_live))
+f = sent_nonce(snd, snd_live)
+g = sent_nonce(snd2, snd2_live)
+tick((rcv, rcv_live))
+check("ux: 다른 로비 초대를 한 번에 답하면 거절(mixed), 둘 다 남는다",
+      rcv.command(rcv_live, {"op": "answer", "nonces": [f, g], "answer": "decline"}) == "gone"
+      and logged("invite_answer_rejected", reason="mixed") and f in rcv.incoming and g in rcv.incoming)
+rcv.command(rcv_live, {"op": "answer", "nonces": [f], "answer": "decline"})
+rcv.command(rcv_live, {"op": "answer", "nonces": [g], "answer": "decline"})
+# 유령(차단한 사람) 초대는 끝나도 토스트가 없다
+tick((snd, snd_live))   # 보낸 쪽이 거절 응답을 받아 응답 대기를 푼다
+h = sent_nonce(snd, snd_live)
+tick((rcv, rcv_live))
+rcv.command(rcv_live, {"op": "drop", "nonce": h})
+kinds(rcv_events)
+CLOCK.advance(si.INVITE_TTL)
+tick((rcv, rcv_live))
+check("ux: 유령(차단한 사람) 초대는 만료돼도 토스트를 올리지 않는다", h and h not in rcv.incoming and kinds(rcv_events) == [])
+# 입장 전 확인(일반·늦은 참가 공통): 없음·닫힘·강퇴·정원·응답 없음이면 열지 않고 사유를 올린다
+LOGS.clear()
+
+
+def late(meta, success, toast="t0000001"):
+    rcv_events.take("join_failed")
+    rcv_events.take("join_open")
+    rcv_steam.requested.clear()
+    status = rcv.command(rcv_live, {"op": "late_join", "lobby": LOBBY_X, "host": str(SND2), "toast": toast})
+    rcv_steam.lobby_meta[LOBBY_X] = meta
+    if success is not None:
+        upd = si.LobbyDataUpdate(lobby=int(LOBBY_X), member=int(LOBBY_X), success=success)
+        rcv.callback(rcv_steam, 505, C.addressof(upd), C.sizeof(upd))
+    else:
+        CLOCK.advance(si.PRECHECK_WAIT)
+    tick((rcv, rcv_live))
+    return (status, rcv_steam.requested[:], [(x["reason"], x["toast"]) for x in rcv_events.take("join_failed")],
+            [x.get("toast") for x in rcv_events.take("join_open")])
+
+
+ok_meta = {"type": "public", "closed": False, "kicked": False, "num_members": 3, "limit": 4}
+check("ux: 늦은 참가 — 로비가 없으면(success 0) 열지 않고 closed",
+      late(ok_meta, 0) == ("accepted", [LOBBY_X], [("closed", "t0000001")], []))
+check("ux: 닫힌 로비면 closed", late(dict(ok_meta, closed=True), 1)[2] == [("closed", "t0000001")])
+check("ux: 강퇴된 로비면 kicked", late(dict(ok_meta, kicked=True), 1)[2] == [("kicked", "t0000001")])
+check("ux: 정원이 찼으면 full", late(dict(ok_meta, num_members=4), 1)[2] == [("full", "t0000001")])
+check("ux: 1.5초 안에 응답이 없으면 unchecked(열지 않음)", late(ok_meta, None)[2:] == ([("unchecked", "t0000001")], []))
+check("ux: 확인되면 연다(토스트 id를 실어 사이드카가 그 토스트를 뺀다)", late(ok_meta, 1)[2:] == ([], ["t0000001"]))
+check("ux: 늦은 참가 — 형식이 틀린 로비·초대자는 거절", rcv.command(rcv_live, {"op": "late_join", "lobby": "1", "host": str(SND2)}) == "failed"
+      and rcv.command(rcv_live, {"op": "late_join", "lobby": LOBBY_X, "host": "x"}) == "failed")
+# 앱·게임 종료(release)는 LEAVE_GRACE를 기다리지 않고 바로 취소한다(곧 Steam을 닫는다)
+CLOCK.advance(si.INVITE_TTL)
+tick((snd, snd_live), (rcv, rcv_live))
+LOGS.clear()
+x = sent_nonce(snd, snd_live)
+snd_stop.flag = True
+snd.release(snd_steam)
+check("ux: 앱·게임 종료(release)는 기다리지 않고 바로 'cancel'을 보낸다", x and logged("invite_out_cancel", nonce=x)
+      and logged("invite_out_cancel", nonce=x)[-1]["away_ms"] == 0 and snd_steam.sent[-1][1] == {"t": "cancel", "n": x})
+for gone in (snd_steam, snd2_steam, rcv_steam):
+    FakeSteam.network.pop(gone.me, None)
+host_steam.inbox.clear()
+
 # ── 목록에서 [참가](사전 점검 응답 없음) ──
 LOGS.clear()
 guest_events.take("join_open")
@@ -890,8 +1097,14 @@ tick((guest, guest_live))
 check("join(list): 응답 기다리는 동안 열지 않는다", not guest_events.take("join_open"))
 CLOCK.advance(si.PRECHECK_WAIT)
 tick((guest, guest_live))
-check("join(list): 응답 없으면 1.5초 뒤 기록만 하고 연다", logged("invite_join_precheck", success=None)
-      and guest_events.take("join_open"), LOGS[-3:])
+check("join(list): 1.5초 안에 확인 응답이 없으면 열지 않고 실패(unchecked)를 올린다(사용자 결정 2026-12-07)",
+      logged("invite_join_precheck", success=None, result="unchecked") and not guest_events.take("join_open")
+      and [e["reason"] for e in guest_events.take("join_failed")] == ["unchecked"], LOGS[-3:])
+check("join(list): 다시 누르면 다시 확인한다", guest.command(guest_live, {"op": "join", "friend": str(HOST)}) == "accepted")
+update = si.LobbyDataUpdate(lobby=int(LOBBY_H), member=int(LOBBY_H), success=1)
+guest.callback(guest_steam, 505, C.addressof(update), C.sizeof(update))
+tick((guest, guest_live))
+check("join(list): 확인되면 연다", logged("invite_join_precheck", success=1, result="open") and guest_events.take("join_open"))
 check("join(list): 로비 밖에서 시작했으면 '이전 로비 나감' 기록 없음", not logged("invite_join_left_previous"))
 CLOCK.advance(si.JOIN_WATCH)
 tick((guest, guest_live))
@@ -919,9 +1132,10 @@ view.update({"type": "invite_state", "account": ME,
                          {"id": F3, "name": "다람", "status": "off", "lobby": ""},
                          {"id": F4, "name": "라임", "status": "on", "lobby": ""},
                          {"id": BLOCKED, "name": "차단", "status": "on", "lobby": ""}],
-             "incoming": [{"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3},
-                          {"nonce": "0a1b2c3e", "from": BLOCKED, "name": "차단", "members": 2}],
-             "outgoing": [{"to": F4, "nonce": "1a1b2c3d"}]})
+             "incoming": [{"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3, "lobby": LOBBY_H},
+                          {"nonce": "0a1b2c3e", "from": BLOCKED, "name": "차단", "members": 2, "lobby": LOBBY_H},
+                          {"nonce": "0a1b2c40", "from": F2, "name": "가지", "members": 2, "lobby": "1"}],   # 로비 형식 오류 — 버림
+             "outgoing": [{"to": F4, "nonce": "1a1b2c3d", "seen": True}]})
 in_lobby = {"account": ME, "lobby": LOBBY_H, "lobby_verified": True, "members": [ME, F1]}
 rows = view.rows(in_lobby, {BLOCKED})
 check("view: 차단 제외 + SteamID순 고정(화면 순서는 렌더러 sortFriends)", [r["name"] for r in rows] == ["나비", "가지", "다람", "라임"],
@@ -930,7 +1144,9 @@ by = {r["id"]: r for r in rows}
 check("view: 같은 로비 = mine", by[F1]["lobby"] == "mine" and not by[F1]["joinable"])
 check("view: 다른 로비 = other·joinable, stale은 캣톡 OFF", by[F2]["lobby"] == "other" and by[F2]["joinable"] and not by[F2]["cattalk"])
 check("view: 로비 없음 = none", by[F3]["lobby"] == "none")
-check("view: 응답 대기", by[F4]["waiting"] and not by[F1]["waiting"])
+check("view: 응답 대기·상대가 봄(seen → 렌더러 '봤어요')", by[F4]["waiting"] and by[F4]["seen"] and not by[F1]["waiting"] and not by[F1]["seen"])
+check("view: 받은 초대에 로비 ID(카드 묶음용), 로비 형식이 틀린 초대는 버린다",
+      [(i["nonce"], i["lobby"]) for i in view.invites(in_lobby, {BLOCKED})] == [("0a1b2c3d", LOBBY_H)])
 check("view: 차단한 사람의 초대는 숨김", [i["nonce"] for i in view.invites(in_lobby, {BLOCKED})] == ["0a1b2c3d"])
 check("view: 차단 목록을 못 읽으면 비운다", view.rows(in_lobby, None) == [] and view.invites(in_lobby, None) == [])
 check("decide: 차단 목록을 못 읽으면 drop을 정하지 않는다", view.drops(in_lobby, None) == [])
@@ -954,7 +1170,7 @@ op, reason = view.check("friend_invite", {"to": F2}, in_lobby, set())
 check("check: 캣톡 OFF면 거절", reason == "off")
 op, reason = view.check("friend_invite", {"to": F3}, out_lobby, set())
 check("check: 로비 밖에서 초대 거절", reason == "no_lobby")
-view.outgoing = []
+view.outgoing = {}
 op, reason = view.check("friend_invite", {"to": F4}, in_lobby, set())
 check("check: 초대 → worker 명령 op", op == {"op": "send", "to": F4} and reason is None, (op, reason))
 command = view.command(op)
@@ -962,9 +1178,44 @@ check("check: 명령 형식(send + invite + id 접두)", command["type"] == "sen
       and command["invite"] == op)
 check("check: 참가는 다른 로비 친구만", view.check("friend_join", {"friend": F2}, out_lobby, set())[0] == {"op": "join", "friend": F2}
       and view.check("friend_join", {"friend": F3}, out_lobby, set())[1] == "no_lobby")
-check("check: 응답은 받은 초대만, accept·decline만", view.check("invite_answer", {"nonce": "0a1b2c3d", "answer": "accept"}, in_lobby, set())[0]
-      and view.check("invite_answer", {"nonce": "ffffffff", "answer": "accept"}, in_lobby, set())[1] == "gone"
-      and view.check("invite_answer", {"nonce": "0a1b2c3d", "answer": "maybe"}, in_lobby, set())[1] == "bad_answer")
+check("check: 응답은 받은 초대 카드만(nonces 목록), accept·decline만",
+      view.check("invite_answer", {"nonces": ["0a1b2c3d"], "answer": "accept"}, in_lobby, set())[0]
+      == {"op": "answer", "nonces": ["0a1b2c3d"], "answer": "accept"}
+      and view.check("invite_answer", {"nonces": ["ffffffff"], "answer": "accept"}, in_lobby, set())[1] == "gone"
+      and view.check("invite_answer", {"nonces": "0a1b2c3d", "answer": "accept"}, in_lobby, set())[1] == "gone"
+      and view.check("invite_answer", {"nonces": ["0a1b2c3d", "0a1b2c3d"], "answer": "accept"}, in_lobby, set())[1] == "gone"
+      and view.check("invite_answer", {"nonces": ["0a1b2c3d"], "answer": "maybe"}, in_lobby, set())[1] == "bad_answer")
+check("check: 차단한 사람의 초대는 카드 답에 넣을 수 없다", view.check("invite_answer", {"nonces": ["0a1b2c3d", "0a1b2c3e"], "answer": "decline"},
+      in_lobby, {BLOCKED})[1] == "gone")
+view.incoming.append({"nonce": "0a1b2c41", "from": F2, "name": "가지", "members": 1, "lobby": LOBBY_G})
+check("check: 다른 로비 초대를 한 카드로 답하면 거절(mixed)", view.check("invite_answer", {"nonces": ["0a1b2c3d", "0a1b2c41"],
+      "answer": "decline"}, in_lobby, set())[1] == "mixed")
+view.incoming.pop()
+# 끝난 초대 토스트·입장 확인 실패(사용자 명세 2026-12-07)
+check("toast: 형식이 맞는 끝난 초대만 토스트", view.add_toast({"kind": "expired", "from": F1, "name": "나비", "lobby": LOBBY_G, "host": F1})
+      and not view.add_toast({"kind": "weird", "from": F1, "name": "나비", "lobby": LOBBY_G, "host": F1})
+      and not view.add_toast({"kind": "expired", "from": F1, "name": "나비", "lobby": "1", "host": F1})
+      and view.add_toast({"kind": "withdrawn", "from": BLOCKED, "name": "차단", "lobby": LOBBY_G, "host": BLOCKED}))
+toasts = view.toast_rows({BLOCKED})
+check("toast: 렌더러에는 id·종류·초대자·이름만, 차단한 사람 것은 빼고", len(toasts) == 1 and set(toasts[0]) == {"id", "kind", "from", "name"}
+      and toasts[0]["kind"] == "expired" and view.toast_rows(None) == [], toasts)
+op, reason = view.check("invite_toast_join", {"id": toasts[0]["id"]}, in_lobby, {BLOCKED})
+check("toast: [참가] → 토스트에 남긴 로비·초대자로 늦은 참가 명령", op == {"op": "late_join", "lobby": LOBBY_G, "host": F1, "toast": toasts[0]["id"]},
+      (op, reason))
+blocked_toast = next(t["id"] for t in view.toasts if t["from"] == BLOCKED)
+check("toast: 모르는 토스트·철회 토스트·차단한 사람 토스트로는 참가하지 않는다",
+      view.check("invite_toast_join", {"id": "nope"}, in_lobby, set())[1] == "gone"
+      and view.check("invite_toast_join", {"id": blocked_toast}, in_lobby, set())[1] == "gone")
+check("toast: 늦은 참가가 열리면 그 토스트를 뺀다", view.open_join({"uri": f"steam://joinlobby/3419430/{LOBBY_G}/{F1}", "toast": toasts[0]["id"]})
+      and all(t["id"] != toasts[0]["id"] for t in view.toasts))
+view.take_pushes()
+check("toast: 닫기(없는 id는 무시)", view.close_toasts([blocked_toast, "nope"]) == 1 and view.toasts == [] and view.close_toasts("x") == 0)
+check("join_failed: 아는 사유만 한 번", view.add_join_failed({"reason": "full"}) and not view.add_join_failed({"reason": "boom"})
+      and view.take_join_failed() == ["full"] and view.take_join_failed() == [])
+for _ in range(60):
+    view.add_toast({"kind": "expired", "from": F1, "name": "나비", "lobby": LOBBY_G, "host": F1})
+check("toast: 쌓여도 상한(오래된 것부터 버림)", len(view.toasts) == 50)
+view.toasts = []
 check("open_join: 형식이 맞는 URL만 main 알림", view.open_join({"uri": f"steam://joinlobby/3419430/{LOBBY_H}/{ME}"})
       and not view.open_join({"uri": "steam://run/480"}) and view.take_pushes() == [
           {"event": "open_join", "uri": f"steam://joinlobby/3419430/{LOBBY_H}/{ME}"}])
@@ -1007,7 +1258,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                 "profiles": {}, "send_enabled": True})
         sidecar.events.put({"type": "invite_state", "account": ME,
                             "friends": [{"id": F4, "name": "라임", "status": "on", "lobby": ""}],
-                            "incoming": [{"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3}], "outgoing": []})
+                            "incoming": [{"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3, "lobby": LOBBY_H}], "outgoing": []})
         sidecar.events.put({"type": "join_open", "uri": f"steam://joinlobby/3419430/{LOBBY_G}/{F2}"})
         check("server: worker 이벤트(초대 상태·입장 열기)를 받는다", poll_until(sidecar, lambda: sidecar.invite.at is not None and sidecar.invite.pushes))
         result = sidecar.request({"action": "view"}, 64)
@@ -1030,18 +1281,35 @@ with tempfile.TemporaryDirectory() as tmp:
         check("server: 초대 요청 → worker 명령", r == {"ok": True} and (queued or {}).get("invite") == {"op": "send", "to": F4}, (r, queued))
         r = sidecar.request({"action": "friend_invite", "to": F2}, 64)
         check("server: 목록에 없는 친구는 거절(request_failed)", r == {"error": "request_failed"}, r)
-        r = sidecar.request({"action": "invite_answer", "nonce": "0a1b2c3d", "answer": "decline"}, 64)
+        r = sidecar.request({"action": "invite_answer", "nonces": ["0a1b2c3d"], "answer": "decline"}, 64)
         queued = take_command(sidecar, 2)
-        check("server: 응답 요청 → worker 명령", r == {"ok": True} and (queued or {}).get("invite") == {"op": "answer", "nonce": "0a1b2c3d",
-              "answer": "decline"}, (r, queued))
+        check("server: 카드 응답 요청 → worker 명령(nonces)", r == {"ok": True} and (queued or {}).get("invite") == {"op": "answer",
+              "nonces": ["0a1b2c3d"], "answer": "decline"}, (r, queued))
+        sidecar.events.put({"type": "invite_ended", "kind": "expired", "nonce": "0a1b2c3d", "from": F1, "name": "나비",
+                            "lobby": LOBBY_G, "host": F1, "members": 3})
+        sidecar.events.put({"type": "join_failed", "reason": "full", "source": "late", "toast": None})
+        check("server: 끝난 초대 → 토스트, 입장 확인 실패 → 사유", poll_until(sidecar, lambda: sidecar.invite.toasts and sidecar.invite.join_failed))
+        result = sidecar.request({"action": "view"}, 64)
+        toasts = result.get("invite_toasts", [])
+        check("server: view에 토스트(id·종류·초대자·이름 — 로비·초대자 ID는 싣지 않음)", len(toasts) == 1
+              and set(toasts[0]) == {"id", "kind", "from", "name"} and toasts[0]["kind"] == "expired", toasts)
+        check("server: 입장 확인 실패 사유는 한 번만(검색 응답에는 없음)", result.get("invite_join_failed") == ["full"]
+              and sidecar.request({"action": "view"}, 64).get("invite_join_failed") == [])
+        r = sidecar.request({"action": "invite_toast_join", "id": toasts[0]["id"] if toasts else ""}, 64)
+        queued = take_command(sidecar, 2)
+        check("server: 만료 토스트 [참가] → worker 늦은 참가(토스트의 로비·초대자)", r == {"ok": True} and (queued or {}).get("invite")
+              == {"op": "late_join", "lobby": LOBBY_G, "host": F1, "toast": toasts[0]["id"] if toasts else ""}, (r, queued))
+        check("server: 모르는 토스트 [참가]는 거절", sidecar.request({"action": "invite_toast_join", "id": "nope"}, 64) == {"error": "request_failed"})
+        check("server: 토스트 닫기는 늘 ok", sidecar.request({"action": "invite_toast_close", "ids": [toasts[0]["id"] if toasts else "", "nope"]}, 64)
+              == {"ok": True} and not sidecar.invite.toasts)
         r = sidecar.request({"action": "invite_dismiss", "nonce": "0a1b2c3d"}, 64)
         queued = take_command(sidecar, 2)
         check("server: Esc 닫기 → worker 'dismiss'(응답 없이 잊기)", r == {"ok": True}
               and (queued or {}).get("invite") == {"op": "dismiss", "nonce": "0a1b2c3d"}, (r, queued))
         sidecar.steam_hidden.add(F2)   # Steam 차단한 사람
         sidecar.events.put({"type": "invite_state", "account": ME, "friends": [], "outgoing": [], "incoming": [
-            {"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3},
-            {"nonce": "0a1b2c3f", "from": F2, "name": "가지", "members": 2}]})
+            {"nonce": "0a1b2c3d", "from": F1, "name": "나비", "members": 3, "lobby": LOBBY_H},
+            {"nonce": "0a1b2c3f", "from": F2, "name": "가지", "members": 2, "lobby": LOBBY_G}]})
         poll_until(sidecar, lambda: any(row["nonce"] == "0a1b2c3f" for row in sidecar.invite.incoming))
         queued = take_command(sidecar, 2)
         check("server: 차단한 사람의 초대 → worker 'drop' 명령(응답 없이 버림)", (queued or {}).get("invite") == {"op": "drop", "nonce": "0a1b2c3f"},
@@ -1091,8 +1359,8 @@ with tempfile.TemporaryDirectory() as tmp_a, tempfile.TemporaryDirectory() as tm
             os.environ["CATTALK_DATA"] = saved_env
 
 # ── 기록 전체에 생 ID가 없다 ──
-RAW_IDS = [HOST, GUEST, STRANGER, STALE_F, IDLE_F, AWAY_F, OFFLINE_F, HIDDEN_F, RECV, SHY, int(LOBBY_H), int(LOBBY_G),
-           int(OTHER_LOBBY)]
+RAW_IDS = [HOST, GUEST, STRANGER, STALE_F, IDLE_F, AWAY_F, OFFLINE_F, HIDDEN_F, RECV, SHY, SND, SND2, RCV2, int(LOBBY_H), int(LOBBY_G),
+           int(OTHER_LOBBY), int(LOBBY_X)]
 
 
 def raw_forms(value):

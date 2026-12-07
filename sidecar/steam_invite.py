@@ -14,21 +14,33 @@ upstream steam.py/worker.py는 수정하지 않는다. steam_warns·steam_relati
   - 앱이나 게임이 끝날 때 지운다. 강제 종료로 남은 키는 읽는 쪽이 STALE로 거른다(솔로 실측: Shutdown·강제 종료 뒤에도 키가 남음).
 - SteamNetworkingMessages(채널 CHANNEL)로 Steam 친구의 세션만 받는다. 상대 화면에 아무것도 띄우지 않고 응답으로 '캣톡(=봉고캣)
   실행 중'을 알아내는 길을 막는다(보안 수정 2026-12-03, 사용자 지시).
-  - 만료·형식 오류 초대, 모르는 메시지('cancel' 포함 — 캣톡은 보내지 않는다), 짝 없는 응답에는 아무 응답 없이 그 세션을
-    바로 닫는다. 메시지가 오지 않은 세션은 SESSION_GRACE 뒤 닫는다. 받은 초대는 길어도 INVITE_TTL까지만 둔다.
+  - 만료·형식 오류 초대, 모르는 메시지, 짝 없는 응답·취소에는 아무 응답 없이 그 세션을 바로 닫는다. 메시지가 오지 않은 세션은
+    SESSION_GRACE 뒤 닫는다. 받은 초대는 길어도 INVITE_TTL까지만 둔다.
   - '받음'(ack)은 모달이 실제로 화면에 보인 뒤에만 보낸다 — 창이 보이고(main: 최소화·숨김·화면 잠금 아님) 패널이 펼쳐져 있는
     동안 렌더러가 1초 넘게 띄운 초대만 사이드카가 'shown' 명령으로 알려 준다(사용자 결정 2026-12-03).
   - 차단한 사람의 초대('drop')와 보여 주기 전 Esc('dismiss')는 응답 없이 화면에서만 버리고('유령'), 세션은 그 초대가 만료될
     때까지 두어 무시한 초대와 같은 시각에 닫는다 — 닫히는 시각으로 '차단당함'·'사람이 있음'이 드러나지 않게.
-  - 보여 준 초대의 '만료' 알림은 무시하고 내 시계로 만료될 때까지 둔다('받음' 직후 모달을 바로 닫게 하지 못하게).
-  - 초대가 끝나면(받은 초대: 답함·만료·보여 준 뒤 Esc, 보낸 초대: 응답·만료) 그 세션은 SESSION_GRACE 뒤 닫는다(사용자 결정
+  - 초대가 끝나면(받은 초대: 답함·만료·취소, 보낸 초대: 응답·만료·취소) 그 세션은 SESSION_GRACE 뒤 닫는다(사용자 결정
     2026-12-03 — 바로 닫으면 보내던 응답이 버려진다). 그 사이 그 상대에게 보내면 닫는 시각을 다시 미룬다.
+- 초대 UX(사용자 명세 2026-12-07):
+  - 초대 만료는 30초(INVITE_TTL), 세션 정리 10초(SESSION_GRACE)는 따로다.
+  - 보낸 쪽이 그 로비를 떠나면 응답을 기다리는 초대마다 'cancel'을 보낸다. 받은 쪽은 그 초대자를 빼고, 같은 로비 카드에
+    초대자가 남지 않으면 카드를 철회한다. 친구 스캔에서 그 로비에 보이던 초대자가 다른 곳으로 옮기거나 봉고캣을 끈 것도
+    같은 이탈로 본다(활동을 숨겨 보인 적이 없는 초대자는 취소 신호로만 안다).
+    순단 오취소 방지(사용자 결정 2026-12-07): 두 이탈 판정 모두 떠난 상태가 LEAVE_GRACE 넘게 이어져야 끝낸다. 그 안에 돌아오면
+    처음부터 다시 센다. 받은 쪽 판정은 친구 스캔(FRIEND_SCAN 2초) 때만 보므로 실제로는 약 4초 뒤다. 'cancel' 메시지와 앱·게임
+    종료 때의 취소는 기다리지 않는다.
+  - 받은 초대가 응답 없이 끝나면(만료·철회, 보낸 쪽 '만료' 알림 포함) 그 로비 카드가 함께 끝날 때 사이드카에 invite_ended를
+    올린다 — 렌더러의 상단 지속 토스트(만료: [참가]로 늦은 참가, 철회: 펼쳐 있을 때만). 유령 초대는 올리지 않는다.
+    토스트가 남으므로 보낸 쪽이 '받음' 직후 '만료'·'취소'를 보내 모달을 닫아도 사용자는 초대를 알게 된다.
+  - 같은 로비의 여러 초대는 렌더러가 카드 하나로 묶는다. [참가]·[거절]은 그 카드의 초대 전부에 답하고 입장은 한 번만 한다.
   - 세션을 수락한 사실 자체는 Steam 계층에서 보낸 쪽에 드러나는 것으로 본다(조사 예측 — 사용자 결정으로 측정은 생략, 2026-12-03).
     그래서 내가 Steam에서 숨은 동안(숨김·오프라인·봉고캣 '비공개')에는 세션을 수락하지 않는다 — 숨김 가드(steam_root 위 설명).
     프로필 '게임 세부 정보' 비공개는 흔적이 없어 막지 못한다.
 - 입장은 steam://joinlobby/<앱>/<로비>/<친구>로 한다. 이 URL은 Electron main이 연다(사이드카 알림 open_join).
-  - worker는 열기 전에 RequestLobbyData 사전 점검을 하되 기록만 한다.
-  - 비공개 방에 들어가지는지가 측정 대상이라, 점검 결과와 무관하게 연다(사용자에게 알림).
+  - worker는 열기 전에 RequestLobbyData로 로비를 다시 확인한다(사용자 명세 2026-12-07 — 일반·늦은 참가 모두). 없거나 닫힘·
+    정원 참·강퇴면 열지 않고 join_failed를 올린다(렌더러 안내, 원래 로비 유지). PRECHECK_WAIT 안에 응답이 없어도 열지 않는다
+    (사용자 결정). 공개 설정(비공개 방)은 보지 않는다.
 - Steam 로비 초대(InviteUserToLobby)는 보내지 않는다(사용자 결정).
 
 실측 기록은 worker.log의 '[diag] worker invite_*' 표식에 남는다.
@@ -53,9 +65,11 @@ APP_ID = 3419430
 KEY = "cattalk"            # 내 리치 프레즌스의 캣톡 키. Steam 화면에는 보이지 않는다
 HEARTBEAT = 10             # 사용자 결정(2026-12-02): 키를 고치는 간격(초)
 STALE = 30                 # 사용자 결정: 마지막으로 고친 서버 시각에서 이만큼 지나면 OFF
-INVITE_TTL = 10            # 사용자 결정: 초대 응답 대기(만료) 시간(초, Steam 서버 시각)
-SESSION_GRACE = INVITE_TTL # 사용자 결정(2026-12-03): 수락한 세션에 유효한 초대가 이만큼 오지 않으면 닫는다(초). 연결 직후 첫
-                           # 메시지까지 최대 약 1.1초(12-02 실측)라 정상 초대를 놓치지 않을 만큼 둔다
+INVITE_TTL = 30            # 사용자 명세(2026-12-07, 전에는 10): 초대 응답 대기(만료) 시간(초, Steam 서버 시각)
+LEAVE_GRACE = 3            # 사용자 결정(2026-12-07): 로비 이탈 취소·초대자 이탈 철회 전 기다림(초) — 순단 오취소 방지
+SESSION_GRACE = 10         # 사용자 결정(2026-12-03, 12-07 '그대로·별개'): 수락한 세션에 유효한 초대가 이만큼 오지 않으면 닫는다(초).
+                           # 끝난 초대의 세션도 이만큼 뒤 닫는다. 연결 직후 첫 메시지까지 최대 약 1.1초(12-02 실측)
+JOIN_FAILS = ("closed", "full", "kicked", "unchecked")   # 입장 전 확인 실패 사유(렌더러 문구는 chat/messages.ts)
 CHANNEL = 7                # 프로브와 같은 P2P 채널
 SEND_FLAGS = 8 | 32        # k_nSteamNetworkingSend_Reliable | k_nSteamNetworkingSend_AutoRestartBrokenSession
 FRIEND_FLAG_IMMEDIATE = 0x04
@@ -65,7 +79,7 @@ PERSONA_INVISIBLE = 7      # k_EPersonaStateInvisible. Steam API는 내게도 �
 RESULT_OK = 1              # k_EResultOK(보내기 접수. 도착 알림은 없어 ack로 확인한다)
 FRIEND_SCAN = 2.0          # 친구 목록을 다시 읽는 간격(초)
 RESET_MIN = 1.0            # 지워진 키를 다시 쓰는 최소 간격(초)
-PRECHECK_WAIT = 1.5        # 입장 사전 점검(RequestLobbyData) 응답을 기다리는 상한(초). 결과는 기록만 한다
+PRECHECK_WAIT = 1.5        # 입장 전 확인(RequestLobbyData) 응답을 기다리는 상한(초). 넘기면 입장하지 않는다(사용자 결정 2026-12-07)
 JOIN_WATCH = 30.0          # 입장 URL을 연 뒤 실제로 그 로비에 들어갔는지 지켜보는 시간(초)
 GUEST_WATCH = 60.0         # 초대를 수락한 친구가 내 로비에 들어오는지 지켜보는 시간(초)
 KEEPALIVE = 5.0            # 바뀐 것이 없어도 사이드카에 상태를 다시 보내는 간격(초)
@@ -306,6 +320,11 @@ class InviteAgent:
         """Steam.close 직전. 앱·게임 종료로 끝나는 세션이면 내 키를 지운다. 연결이 흔들려 다시 초기화하는 중이면 두어서
         친구 화면에 OFF가 깜빡이지 않게 한다(지우지 않은 Shutdown에도 키가 남는 것은 솔로 실측)."""
         final = self.stop.is_set() or (self.game is not None and not self.game.alive())
+        if final and self.net:
+            try:   # 앱·게임이 끝나면 그 로비를 떠나는 것이다 — 응답을 기다리는 내 초대를 취소한다(곧 Steam을 닫아 못 갈 수도 있다)
+                self.cancel_left(steam, "", time.monotonic(), grace=0)
+            except Exception as exc:
+                self.fail("cancel", exc)
         if not final or self.rp_present is None:
             return
         try:
@@ -337,6 +356,7 @@ class InviteAgent:
                 self.fail("receive", exc)   # 받기가 실패해도 아래 만료·세션 정리는 돈다
         self.expire(steam, srv, now)
         if self.net:
+            self.cancel_left(steam, state.get("lobby") or "", now)
             self.sweep_sessions(steam, now)
             self.watch_connections(steam)
         self.step_precheck(steam, int(account), now)
@@ -344,7 +364,7 @@ class InviteAgent:
         self.step_guests(state, lobby, now)
         if now - self.scan_at >= FRIEND_SCAN:
             self.scan_at = now
-            self.scan(steam, srv)
+            self.scan(steam, srv, now)
         self.publish(now)
 
     def heartbeat(self, steam, me, srv, now):
@@ -371,7 +391,7 @@ class InviteAgent:
         return steam.invite_rp_set(KEY, f"v1|{srv}")
 
     # ── 친구 목록(T3) ──
-    def scan(self, steam, srv):
+    def scan(self, steam, srv, now):
         """목록 대상 = 온라인인 Steam 친구(사용자 결정 2026-12-02). 기준은 게임 친구 목록(Heathen SteamFriendsListUI filter
         AnyOnline: 페르소나가 오프라인이 아님)과 같다. 그래서 Steam에서 게임 활동을 숨긴 친구도 들어간다(그 친구의 캣톡 키는 보이지
         않아 OFF로 나온다).
@@ -413,6 +433,17 @@ class InviteAgent:
         for uid in set(self.friends) - set(seen):
             self.log("friend_gone", friend=alias(uid), before=self.friends[uid]["status"], persona=steam.invite_persona(uid))
         self.friends = seen
+        # 초대자 이탈(사용자 명세 2026-12-07): 그 로비에 있는 것이 보였던 초대자가 이제 그 로비에 보이지 않으면(다른 로비로 옮김·
+        # 로비를 나감·봉고캣을 끔·목록에서 빠짐) 그 초대를 철회로 끝낸다. 한 번도 보인 적이 없으면(게임 활동을 숨김) 취소 신호로만 안다
+        for nonce, entry in list(self.incoming.items()):
+            row = seen.get(entry["from"])
+            if row is not None and row["lobby"] == entry["lobby"]:
+                entry["seen_in"], entry["gone"] = True, None   # 보인다(순단 뒤 돌아온 것이면 다시 센다)
+            elif entry["seen_in"]:
+                if entry["gone"] is None:
+                    entry["gone"] = now
+                elif now - entry["gone"] >= LEAVE_GRACE:
+                    self.end_incoming(steam, nonce, "left", now)
 
     # ── P2P ──
     def reply(self, steam, uid, payload):
@@ -435,7 +466,7 @@ class InviteAgent:
     def on_message(self, steam, sender, message, srv, now):
         kind = message.get("t") if message else None
         nonce = message.get("n") if message else None
-        if kind in ("invite", "ack", "accept", "decline", "expired") and not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
+        if kind in ("invite", "ack", "accept", "decline", "expired", "cancel") and not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
             self.log("in_invalid", peer=alias(sender))
             self.distrust(steam, sender, "invalid")
         elif kind == "invite":
@@ -443,24 +474,42 @@ class InviteAgent:
         elif kind in ("ack", "accept", "decline"):
             if not self.on_reply(steam, sender, message, now):
                 self.distrust(steam, sender, "unmatched")
-        elif kind == "expired":
-            self.on_expired_notice(steam, sender, nonce)
-        else:   # 'cancel'도 여기다. 캣톡은 보내지 않는다 — 보낸 직후 초대를 거둬 모달을 금방 닫는 데에만 쓰일 수 있다
+        elif kind in ("expired", "cancel"):
+            self.on_host_notice(steam, sender, nonce, kind, now)
+        else:
             self.log("msg_unknown", peer=alias(sender))   # 크기 등 상대가 고른 값은 남기지 않는다(로그에 표지를 심지 못하게)
             self.distrust(steam, sender, "unknown")
 
-    def on_expired_notice(self, steam, sender, nonce):
-        """보낸 쪽의 '만료' 알림. 그 사람이 보낸 초대이고 아직 보여 주지 않았을 때만 뺀다. 이미 보여 준 초대는 내 시계로 만료될
-        때까지 둔다 — '받음' 직후 알림으로 모달을 곧바로 닫아 잠깐만 띄우는 길을 막는다(보안 수정 2026-12-03)."""
+    def on_host_notice(self, steam, sender, nonce, kind, now):
+        """보낸 쪽의 '만료'·'취소'(그 로비를 떠남, 사용자 명세 2026-12-07). 그 사람이 보낸 초대면 응답 없이 끝낸다 — 만료는 만료,
+        취소는 철회로. 보여 준 초대도 끝낸다: 렌더러가 상단 지속 토스트로 남겨(철회는 펼쳐 있을 때만) '받음' 직후 알림으로 모달을
+        닫아도 사용자는 초대를 알게 된다. 짝이 없으면 다른 모르는 메시지와 같이 세션을 닫는다."""
         entry = self.incoming.get(nonce)
-        mine = entry is not None and entry["from"] == sender
-        kept = mine and entry["shown"]
-        if mine and not kept:
-            del self.incoming[nonce]
-        # nonce는 내 초대 목록에 있던 것만 남긴다(없는 nonce는 상대가 고른 값이라 로그에 표지를 심는 데 쓰일 수 있다)
-        self.log("in_closed_by_host", peer=alias(sender), nonce=nonce if mine else "-", kind="expired", pending=mine, kept=kept)
-        if not kept:
+        if entry is None or entry["from"] != sender:
+            # nonce는 남기지 않는다(상대가 고른 값이라 로그에 표지를 심는 데 쓰일 수 있다)
+            self.log("in_closed_by_host", peer=alias(sender), nonce="-", kind=kind, pending=False)
             self.distrust(steam, sender, "closed_by_host")
+            return
+        self.log("in_closed_by_host", peer=alias(sender), nonce=nonce, kind=kind, pending=True)
+        self.end_incoming(steam, nonce, "expired" if kind == "expired" else "cancelled", now)
+
+    def end_incoming(self, steam, nonce, reason, now):
+        """받은 초대가 응답 없이 끝났다(reason: expired = 내 시계·보낸 쪽 알림, cancelled = 보낸 쪽 취소, left = 스캔에서 이탈).
+        보여 준 초대의 세션은 SESSION_GRACE 뒤, 아니면 믿지 않는 세션이니 바로 닫는다(초대가 남지 않았을 때). 같은 로비에 다른 초대가
+        남아 있지 않으면 그 카드가 끝난 것이라 사이드카에 invite_ended를 올린다(렌더러 토스트). 유령 초대는 올리지 않는다."""
+        entry = self.incoming.pop(nonce, None)
+        if entry is None:
+            return
+        self.log("in_ended", peer=alias(entry["from"]), nonce=nonce, reason=reason, shown=entry["shown"], ghost=entry["ghost"])
+        if entry["shown"]:
+            self.finish_session(entry["from"], now)
+        else:
+            self.distrust(steam, entry["from"], reason)
+        if entry["ghost"] or any(e["lobby"] == entry["lobby"] and not e["ghost"] for e in self.incoming.values()):
+            return
+        self.outbox.append({"type": "invite_ended", "kind": "expired" if reason == "expired" else "withdrawn",
+                            "nonce": nonce, "from": str(entry["from"]), "name": entry["name"], "lobby": entry["lobby"],
+                            "host": entry["host"], "members": entry["members"]})
 
     def on_invite(self, steam, sender, message, srv, now):
         """받은 초대. 형식·관계·만료를 먼저 따지고, 통과하지 못하면 아무 응답 없이 세션을 닫는다(보안 수정 2026-12-03 — 전에는
@@ -491,7 +540,9 @@ class InviteAgent:
             if replaced["shown"]:
                 self.finish_session(sender, now)   # 보여 준 초대가 끝났다 — 새 초대가 끝날 때까지는 keep()이 붙잡는다
         self.incoming[nonce] = {"from": sender, "lobby": lobby, "host": host, "members": members, "exp": exp, "at": now,
-                                "name": steam.invite_name(sender), "shown": False, "ghost": False}
+                                "name": steam.invite_name(sender), "shown": False, "ghost": False,
+                                "seen_in": False,   # 친구 스캔에서 초대자가 그 로비에 있는 것이 보였는가(이탈 판정, scan)
+                                "gone": None}       # 보이던 초대자가 처음 안 보인 시각(LEAVE_GRACE)
         self.log("in_invite", peer=alias(sender), lobby=alias(lobby), nonce=nonce, members=members, left_s=left)
 
     def on_reply(self, steam, sender, message, now):
@@ -534,10 +585,27 @@ class InviteAgent:
         for nonce in [n for n, e in self.outgoing.items() if e["result"] is not None and now - e["done"] > FINISHED_KEEP]:
             del self.outgoing[nonce]
         for nonce in [n for n, e in self.incoming.items() if srv >= e["exp"]]:
-            entry = self.incoming.pop(nonce)
-            self.log("in_expired", peer=alias(entry["from"]), nonce=nonce, shown=entry["shown"], ghost=entry["ghost"])
-            if entry["shown"]:
-                self.finish_session(entry["from"], now)
+            self.end_incoming(steam, nonce, "expired", now)
+
+    def cancel_left(self, steam, here, now, grace=LEAVE_GRACE):
+        """보낸 쪽(사용자 명세 2026-12-07): 응답을 기다리는 내 초대의 로비를 내가 떠났으면(다른 로비·로비 없음) 'cancel'을 보내고
+        그 초대를 끝낸다. here = 지금 로비(worker가 찾은 로비, 없으면 ''). 떠난 상태가 grace 넘게 이어질 때만(순단 오취소 방지,
+        사용자 결정 2026-12-07 — 그 안에 돌아오면 다시 센다). 앱·게임 종료(release)는 grace=0으로 바로 보낸다."""
+        for nonce, entry in self.outgoing.items():
+            if entry["result"] is not None:
+                continue
+            if here == entry["lobby"]:
+                entry["away"] = None
+                continue
+            if entry["away"] is None:
+                entry["away"] = now
+            if now - entry["away"] < grace:
+                continue
+            entry["result"], entry["done"] = "cancelled", now
+            self.finish_session(entry["to"], now)   # 이 '취소'가 전해질 시간을 두고 닫는다
+            rc = self.reply(steam, entry["to"], {"t": "cancel", "n": nonce})
+            self.log("out_cancel", peer=alias(entry["to"]), nonce=nonce, ack_ms=entry["ack_ms"], away_ms=int((now - entry["away"]) * 1000),
+                     send_result=rc)
 
     # ── 숨김 가드(사용자 결정 2026-12-03, steam_root 위 설명) ──
     def hidden(self, steam):
@@ -616,9 +684,11 @@ class InviteAgent:
         if kind == "send":
             return self.send_invite(steam, state, steam_id(op.get("to")), srv, now)
         if kind == "answer":
-            return self.answer(steam, state, op.get("nonce"), op.get("answer"), srv, now)
+            return self.answer(steam, state, op.get("nonces", op.get("nonce")), op.get("answer"), srv, now)
         if kind == "join":
             return self.join_friend(steam, state, steam_id(op.get("friend")), now)
+        if kind == "late_join":
+            return self.late_join(steam, state, op.get("lobby"), op.get("host"), op.get("toast"), now)
         if kind == "shown":
             return self.on_shown(steam, op.get("nonce"), srv, now)
         if kind == "drop":
@@ -682,26 +752,47 @@ class InviteAgent:
                                      "exp": exp, "members": members})
         friend = self.friends.get(uid) or {}
         self.outgoing[nonce] = {"to": uid, "exp": exp, "t0": now, "ack_ms": None, "result": None, "done": None,
-                                "lobby": lobby, "conn": None}
+                                "lobby": lobby, "conn": None, "away": None}   # away = 내가 그 로비를 처음 떠난 시각(LEAVE_GRACE)
         self.log("out_invite", peer=alias(uid), lobby=alias(lobby), nonce=nonce, exp=exp, members=members, send_result=rc,
                  peer_status=friend.get("status", "-"))
         if rc != RESULT_OK:
             self.outgoing[nonce].update(result="send_failed", done=now)   # 보내지 못함: 바로 풀린다(응답 대기 없음)
         return "accepted"
 
-    def answer(self, steam, state, nonce, answer, srv, now):
-        entry = self.incoming.get(nonce) if isinstance(nonce, str) else None
-        if entry is None or entry["ghost"] or answer not in ("accept", "decline"):
-            self.log("answer_rejected", reason="gone" if entry is None or entry["ghost"] else "bad_answer")
+    def answer(self, steam, state, nonces, answer, srv, now):
+        """받은 초대 카드에 답한다. 같은 로비 초대를 묶은 카드(사용자 명세 2026-12-07)는 그 초대 전부에 답하고, [참가]여도 입장은
+        한 번만 한다. nonces = 한 로비의 초대 번호 목록(문자열 하나도 받는다)."""
+        nonces = [nonces] if isinstance(nonces, str) else nonces if isinstance(nonces, list) else []
+        entries = [(n, self.incoming.get(n) if isinstance(n, str) else None) for n in nonces]
+        reason = ("gone" if not entries or any(e is None or e["ghost"] for _, e in entries)
+                  else "bad_answer" if answer not in ("accept", "decline")
+                  else "mixed" if len({e["lobby"] for _, e in entries}) != 1 else None)
+        if reason:
+            self.log("answer_rejected", reason=reason)
             return "gone"
-        del self.incoming[nonce]
-        late = srv >= entry["exp"]
-        self.finish_session(entry["from"], now)   # 사용자가 답했다 — 이 응답이 전해질 시간을 두고 닫는다(바로 닫으면 버려진다)
-        rc = self.reply(steam, entry["from"], {"t": answer, "n": nonce, "st": srv})
-        self.log("answer", peer=alias(entry["from"]), nonce=nonce, answer=answer, late=late, send_result=rc,
-                 after_ms=int((now - entry["at"]) * 1000))
-        if answer == "accept" and not late:
-            self.start_join(steam, state, entry["lobby"], entry["host"], "invite", now)
+        join = None
+        for nonce, entry in entries:
+            del self.incoming[nonce]
+            late = srv >= entry["exp"]
+            self.finish_session(entry["from"], now)   # 사용자가 답했다 — 이 응답이 전해질 시간을 두고 닫는다(바로 닫으면 버려진다)
+            rc = self.reply(steam, entry["from"], {"t": answer, "n": nonce, "st": srv})
+            self.log("answer", peer=alias(entry["from"]), nonce=nonce, answer=answer, late=late, send_result=rc,
+                     after_ms=int((now - entry["at"]) * 1000))
+            if answer == "accept" and not late and join is None:
+                join = entry
+        if join is not None:
+            self.start_join(steam, state, join["lobby"], join["host"], "invite", now)
+        return "accepted"
+
+    def late_join(self, steam, state, lobby, host, toast, now):
+        """만료 토스트의 [참가](사용자 명세 2026-12-07 — 늦은 참가). 보낸 쪽에는 응답하지 않고(이미 만료) 로비만 다시 확인해 들어간다.
+        로비·초대자는 사이드카가 그 토스트에 남겨 둔 값이다."""
+        lobby = lobby if isinstance(lobby, str) else ""
+        host_id = steam_id(host)
+        if not (LOBBY_DIGITS.fullmatch(lobby) and is_lobby_id(int(lobby)) and host_id):
+            self.log("join_rejected", reason="bad_target", source="late")
+            return "failed"
+        self.start_join(steam, state, lobby, str(host_id), "late", now, toast if isinstance(toast, str) else None)
         return "accepted"
 
     def join_friend(self, steam, state, uid, now):
@@ -713,21 +804,32 @@ class InviteAgent:
         return "accepted"
 
     # ── 입장(T4) ──
-    def start_join(self, steam, state, lobby, host, source, now):
+    def start_join(self, steam, state, lobby, host, source, now, toast=None):
         sent = steam.invite_request_lobby_data(int(lobby))
         current = state.get("lobby") if state.get("lobby_verified") else ""
         self.precheck = {"lobby": lobby, "host": host, "source": source, "t0": now, "deadline": now + PRECHECK_WAIT,
-                         "success": None, "dt_ms": None, "from": current}
+                         "success": None, "dt_ms": None, "from": current, "toast": toast}
         self.log("join_start", source=source, lobby=alias(lobby), host=alias(host), current=alias(current), request_sent=sent)
 
     def step_precheck(self, steam, me, now):
+        """입장 전 확인(사용자 명세 2026-12-07): 로비가 살아 있고(RequestLobbyData 성공·닫힘 표시 없음) 정원이 남고 내가 강퇴
+        목록에 없을 때만 연다. PRECHECK_WAIT 안에 응답이 없어도 열지 않는다(사용자 결정). 실패는 join_failed로 올려 렌더러가
+        안내한다 — 게임은 지금 로비에 그대로 있다."""
         check = self.precheck
         if check is None or (check["success"] is None and now < check["deadline"]):
             return
         self.precheck = None
+        meta = steam.invite_lobby_meta(int(check["lobby"]), me)
+        limit = meta.get("limit") or 0
+        reason = ("unchecked" if check["success"] is None else "closed" if check["success"] != 1 or meta["closed"]
+                  else "kicked" if meta["kicked"] else "full" if limit > 0 and meta["num_members"] >= limit else None)
         self.log("join_precheck", lobby=alias(check["lobby"]), success=check["success"], dt_ms=check["dt_ms"],
-                 **steam.invite_lobby_meta(int(check["lobby"]), me))
-        self.outbox.append({"type": "join_open", "uri": f"steam://joinlobby/{APP_ID}/{check['lobby']}/{check['host']}"})
+                 result=reason or "open", **meta)
+        if reason:
+            self.outbox.append({"type": "join_failed", "reason": reason, "source": check["source"], "toast": check["toast"]})
+            return
+        self.outbox.append({"type": "join_open", "uri": f"steam://joinlobby/{APP_ID}/{check['lobby']}/{check['host']}",
+                            "toast": check["toast"]})
         self.log("join_open", lobby=alias(check["lobby"]), source=check["source"])
         # left: 입장을 시작할 때 다른 로비에 있었으면, 게임이 그 로비를 나간 순간을 한 번 기록한다(로비 밖에서 시작했으면 기록할 것 없음)
         self.join_watch = {"lobby": check["lobby"], "t0": now, "until": now + JOIN_WATCH, "source": check["source"],
@@ -818,9 +920,12 @@ class InviteAgent:
         while self.outbox and self.emit(self.outbox[0]):
             self.outbox.pop(0)
         friends = sorted(self.friends.values(), key=lambda row: row["id"])
-        incoming = [{"nonce": n, "from": str(e["from"]), "name": e["name"], "members": e["members"], "exp": e["exp"]}
+        incoming = [{"nonce": n, "from": str(e["from"]), "name": e["name"], "members": e["members"], "exp": e["exp"],
+                     "lobby": e["lobby"]}
                     for n, e in sorted(self.incoming.items(), key=lambda item: item[1]["at"]) if not e["ghost"]]
-        outgoing = [{"to": str(e["to"]), "nonce": n} for n, e in self.outgoing.items() if e["result"] is None]
+        # seen = 상대가 '받음'을 보냄(모달이 1초 넘게 보임) — 렌더러가 그 친구 행에 '봤어요'를 띄운다(사용자 명세 2026-12-07)
+        outgoing = [{"to": str(e["to"]), "nonce": n, "seen": e["ack_ms"] is not None}
+                    for n, e in self.outgoing.items() if e["result"] is None]
         snapshot = {"friends": friends, "incoming": incoming, "outgoing": outgoing}
         if snapshot == self.sent and now - self.sent_at < KEEPALIVE:
             return
