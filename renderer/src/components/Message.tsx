@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import type { ChatMessage } from '../chat/model';
 import CatBadge from './CatBadge';
 import PlayMarks from './PlayMarks';
@@ -11,15 +12,18 @@ interface Props {
   onJump?: () => void;    // 검색 결과일 때만: 누르면 대화의 그 위치로 간다
   onResend?: () => void;  // 재전송 대상(message.resendable)일 때만: ↻
   resendDisabled?: boolean;   // 전송 쿨다운 중(전송과 공유)
+  selected?: boolean;     // 채팅 내보내기 범위에 든 메시지(하이라이트)
+  onPick?: () => void;    // 내보내기 선택 중: 누르면 끝 메시지로
+  onMenu?: (e: MouseEvent<HTMLDivElement>) => void;   // 우클릭(내보내기 메뉴·선택 중이면 끝 메시지)
 }
 
-export default function Message({ message, lead, afterNotice, jumped, onJump, onResend, resendDisabled }: Props) {
+export default function Message({ message, lead, afterNotice, jumped, onJump, onResend, resendDisabled, selected, onPick, onMenu }: Props) {
   const sender = message.author;
   const cls = [styles.msg, message.own ? styles.me : styles.peer, lead && styles.lead,
-    lead && afterNotice && styles.afterNotice, jumped && styles.jumped, onJump && styles.jumpable]
+    lead && afterNotice && styles.afterNotice, jumped && styles.jumped, (onJump || onPick) && styles.jumpable, selected && styles.selected]
     .filter(Boolean).join(' ');
   return (
-    <div className={cls} data-id={message.id} onClick={onJump}>
+    <div className={cls} data-id={message.id} onClick={onJump ?? onPick} onContextMenu={onMenu}>
       {lead && (
         <div className={styles.head}>
           <CatBadge participant={sender} />

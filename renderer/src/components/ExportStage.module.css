@@ -1,0 +1,4 @@
+/* 캡처 무대: 채팅창(스크롤 영역) 자리에 맨 위로, 불투명 패널 배경(현재 테마). 누르기는 아래로 통과(저장 중 잠깐 보일 뿐) */
+.stage{position:fixed;z-index:2147483000;overflow:hidden;background:var(--panel);pointer-events:none}
+/* 스트립: 채팅창(MessageList .scroll)과 같은 여백·간격으로 이어 그린다 */
+.strip{display:flex;flex-direction:column;gap:4px;padding:12px 14px 14px}

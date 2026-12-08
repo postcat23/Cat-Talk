@@ -112,11 +112,12 @@ function send(text: string) {
 
 // 다른 참여자의 글이 도착한 것처럼 넣는다(브라우저 dev 확인용 — 접힌 상태 스크롤 고정·숏컷 안 읽은 수 등).
 // 앱 안에는 부르는 곳이 없다. 개발자 도구에서 (await import('/src/mock/mockBridge.ts')).mockReceive('p4', '안녕')
-export function mockReceive(sender: string, body: string) {
+// kind를 주면 그 사람의 입퇴장 행(채팅 내보내기 포함 규칙 확인용)
+export function mockReceive(sender: string, body: string, kind?: 'member_joined' | 'member_left') {
   if (!(sender in PROFILES) || sender === ME_ID) throw new Error('mock_unknown_sender');
   const seq = nextSeq++;
-  messages.push({ seq, id: 'r' + seq, sender, name: PROFILES[sender].name ?? '', body, received: Date.now() / 1000, own: 0, status: 'received' });
-  if (!(sender in blocked)) incoming++;   // 사이드카처럼 차단한 사람 글은 세지 않는다
+  messages.push({ seq, id: 'r' + seq, sender, name: PROFILES[sender].name ?? '', body, received: Date.now() / 1000, own: 0, status: 'received', ...(kind && { kind }) });
+  if (!kind && !(sender in blocked)) incoming++;   // 사이드카처럼 차단한 사람 글·입퇴장은 세지 않는다
   revision++;
 }
 

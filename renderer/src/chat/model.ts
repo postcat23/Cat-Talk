@@ -27,6 +27,9 @@ export interface ChatMessage {
   // ↻ 재전송 대상: 내 메시지이고 상태 코드가 failed인 저장된 행. unknown(결과 불명)은 실제로 나갔을 수 있어 제외하고,
   // 미저장 행(저장 실패로 보내지 않음 — 글이 입력창에 남는다)도 제외한다
   resendable?: boolean;
+  // 아직 로비에 나가지 않은 내 글(전송 실패·전송 중·저장 안 됨). 채팅 내보내기에서 뺀다(사용자 결정 2026-12-07 — chat/exportChat.ts).
+  // 결과 불명(unknown)은 실제로 나갔을 수 있어 넣는다
+  undelivered?: boolean;
 }
 
 export interface PresenceItem {
@@ -223,6 +226,7 @@ export function toChatItems(view: ViewResponse, avatarOf?: AvatarLookup, remembe
         view.nicknames, view.warns, view.praises),
       status: m.unsaved ? UNSAVED_LABEL : STATUS_LABEL[m.status],
       resendable: own && m.status === 'failed' && !m.unsaved,
+      undelivered: own && (Boolean(m.unsaved) || m.status === 'failed' || m.status === 'pending'),
     };
   });
 }

@@ -1,0 +1,12 @@
+/* 입력창(Composer .composer)과 같은 자리·테두리·여백. 수치는 스크린샷 확인 후 확정 */
+.bar{border-top:1px solid var(--line);padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));background:var(--panel)}
+.line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+.hint,.count{font-size:13px;font-weight:600;color:var(--fg)}
+.acts{display:flex;gap:6px;margin-top:8px}
+.acts button,.cancel{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);
+  font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.acts button{flex:1;min-width:0}
+.acts button:hover:not(:disabled),.cancel:hover:not(:disabled){background:color-mix(in srgb, var(--fg) 8%, var(--surface))}
+.acts button:disabled,.cancel:disabled{opacity:.45;cursor:default}
+.acts .cancel{flex:none;background:none}
+.line .cancel{flex:none;background:none}

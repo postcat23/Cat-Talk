@@ -36,6 +36,15 @@ interface Window {
       title(id: string): Promise<string | null>;
       open(ids: string[]): Promise<{ ok: boolean; mode?: 'single' | 'list' | 'fallback'; reason?: string }>;
     };
+    // 채팅 내보내기(1.2.0 예정) — 문서\Cat Talk\chatting
+    chatExport: {
+      start(): Promise<{ ok: boolean; stamp?: string; next?: number }>;
+      capture(args: { stamp: string; n: number; rect: { x: number; y: number; width: number; height: number } }): Promise<{ ok: boolean; n?: number }>;
+      saveText(text: string): Promise<{ ok: boolean }>;
+      copyText(text: string): Promise<{ ok: boolean }>;
+      openFolder(): Promise<{ ok: boolean }>;   // 저장 토스트 [폴더 열기] — 문서\Cat Talk\chatting
+      captured(info: { ok: boolean; pages: number; messages: number }): void;
+    };
     // 플로팅 아바타(1.0.10). inward = 라벨·광선이 나가는 화면 안쪽
     floating: {
       setEnabled(on: boolean): void;
