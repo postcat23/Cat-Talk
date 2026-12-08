@@ -2,7 +2,8 @@
 //   선택: 메시지 우클릭 '내보내기' = 시작, 끝 메시지 우클릭(또는 클릭) = 끝. 두 끝 포함, 순서 무관. 범위는 지금 불러온 메시지 안.
 //   포함: 사람 채팅만 — 입퇴장 알림 제외. 야옹·경고·칭찬·공개수배·이벤트 효과는 대화 목록에 없고(반응·발동 화면으로만 온다),
 //     차단한 사람 글은 view가 이미 뺀다. 아직 로비에 나가지 않은 내 글(전송 실패·전송 중·저장 안 됨)도 뺀다(사용자 결정).
-//   텍스트: '닉네임: 내용 (HH:MM)' 한 줄씩(채팅창과 같은 24시간, 날짜 구분줄 없음). 닉네임은 채팅창 표시 이름(앱 닉네임 반영).
+//   텍스트: 메시지마다 '닉네임: 내용 (HH:MM)'(채팅창과 같은 24시간, 날짜 구분줄 없음). 닉네임은 채팅창 표시 이름(앱 닉네임 반영).
+//     글 안 줄바꿈은 원문 그대로 둔다(사용자 지시 2026-12-08) — 여러 줄 글은 여러 줄이 되고 시각은 마지막 줄 끝에 붙는다.
 //   캡처: 선택한 메시지를 채팅창 너비로 이어 그린 '스트립'을 채팅창에 보이는 높이 안에서 메시지 사이 간격에서 끊는다(말풍선이 잘리지 않게).
 //     각 장 높이는 담긴 내용만큼(사용자 결정 — 아래 빈 공간 없음).
 import type { ChatItem, ChatMessage } from './model';
@@ -23,8 +24,8 @@ export function exportable(items: readonly ChatItem[]): ChatMessage[] {
   return items.filter((i): i is ChatMessage => i.kind === 'msg' && !i.undelivered);
 }
 
-// 글 안의 줄바꿈(Shift+Enter)은 한 줄 형식을 지키려고 공백 하나로 바꾼다
-export const textLine = (m: ChatMessage) => `${m.author.name}: ${m.text.replace(/[ \t]*\r?\n[ \t]*/g, ' ')} (${m.time})`;
+// 글 안의 줄바꿈(Shift+Enter)은 그대로 둔다. 원문의 LF·CRLF는 파일의 다른 줄 끝과 같은 CRLF로 맞춘다(줄 앞뒤 공백·빈 줄은 원문 그대로)
+export const textLine = (m: ChatMessage) => `${m.author.name}: ${m.text.replace(/\r?\n/g, '\r\n')} (${m.time})`;
 // 줄 끝은 CRLF(Windows 메모장·붙여넣기 대상 기준)
 export const exportText = (messages: readonly ChatMessage[]) => messages.map(textLine).join('\r\n');
 

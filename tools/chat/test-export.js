@@ -42,8 +42,10 @@ check('포함: 사람 채팅만 — 입퇴장 알림·보내지 않은 내 글 �
 
 // ── 텍스트 ──
 check('텍스트 한 줄: 닉네임: 내용 (HH:MM)', ex.textLine(all[0]) === '리버: 안녕 (18:01)');
-check('텍스트: 글 안 줄바꿈은 공백 하나로', ex.textLine(all[3]) === '깡: 줄 바꿈 (18:04)');
-check('텍스트: 줄 끝 CRLF, 날짜 구분줄 없음', ex.exportText(all) === '리버: 안녕 (18:01)\r\n리버: 오늘 뭐 해 (18:02)\r\nConE: 보낸 글 (18:03)\r\n깡: 줄 바꿈 (18:04)');
+check('텍스트: 글 안 줄바꿈은 원문 그대로(CRLF로), 시각은 마지막 줄 끝', ex.textLine(all[3]) === '깡: 줄\r\n바꿈 (18:04)');
+const multi = msg('m9', 'b', '깡', '첫 줄\r\n  들여쓴 둘째 줄 \n\n빈 줄 다음', '18:05');
+check('텍스트: 여러 줄·빈 줄·줄 앞뒤 공백·CRLF 섞인 원문도 줄바꿈 그대로', ex.textLine(multi) === '깡: 첫 줄\r\n  들여쓴 둘째 줄 \r\n\r\n빈 줄 다음 (18:05)');
+check('텍스트: 줄 끝 CRLF, 날짜 구분줄 없음', ex.exportText(all) === '리버: 안녕 (18:01)\r\n리버: 오늘 뭐 해 (18:02)\r\nConE: 보낸 글 (18:03)\r\n깡: 줄\r\n바꿈 (18:04)');
 
 // ── 묶음 머리 ──
 check('머리: 보낸 사람이 바뀔 때만(사이 입퇴장·뺀 글은 없는 것으로)', same(ex.withLead(all).map((r) => r.lead), [true, false, true, true]));
