@@ -12,6 +12,11 @@ from .reactions import MAX_REACTIONS, REACTION_TTL, png
 
 
 NOTIFICATION_KEYS = frozenset({'notification_flash', 'notification_toast'})
+# Seconds after prepare() within which our own lobby echo is paired with the sent line (FIFO, exact text, same context).
+# Was 5: echoes measured 5.15 s and 5.53 s late (2026-12-08) showed the sent text twice, the copy without a status.
+# Cat Talk 1.1.2: 30 s (user decision 2026-12-08). Each echo still pairs with one send, so deliberately repeated
+# identical texts stay separate lines (tools/chat/test-echo.py).
+ECHO_WINDOW = 30
 
 
 @dataclass(frozen=True)
@@ -308,7 +313,7 @@ class ChatService:
         # FIFO is a correspondence candidate, never a globally unique Steam ID.
         # Separate callbacks with identical text remain separate utterances.
         candidates = [p for p in self.pending if not p["matched"] and p["text"] == event["text"]
-                      and p["context"] == event["context"] and 0 <= now-p["started"] <= 5]
+                      and p["context"] == event["context"] and 0 <= now-p["started"] <= ECHO_WINDOW]
         if sender == account and candidates:
             candidates[0]["matched"] = True
             candidates[0]["echo_row"] = row
