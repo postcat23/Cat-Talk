@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeImage, net, Notification, powerMonitor, screen, shell, Tray, Menu } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, nativeImage, net, Notification, powerMonitor, screen, shell, Tray, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
@@ -13,6 +13,7 @@ const { createLogger } = require('./logger');
 const { createReporter } = require('./report');
 const { createPlaylistLinks } = require('./playlist');
 const { createCompatRemote } = require('./compat-remote');
+const { createChatExport } = require('./chat-export');
 const os = require('os');
 
 const REQUEST_TIMEOUT_MS = 5000;
@@ -526,6 +527,76 @@ ipcMain.handle('report:submit', (_e, args) => reporter.submit(args));
 const playlistLinks = createPlaylistLinks({ net, openExternal: (url) => shell.openExternal(url), log: (event, data) => log.main(event, data) });
 ipcMain.handle('playlist:title', (_e, id) => playlistLinks.title(id));
 ipcMain.handle('playlist:open', (_e, ids) => playlistLinks.open(ids));
+
+// 채팅 내보내기(1.2.0 예정, 사용자 명세·결정 2026-12-07 — electron/chat-export.js). 메인 창 렌더러에서 온 요청만 받는다.
+// capture = 렌더러가 채팅창 자리에 그린 캡처 무대(지금 장)를 창에서 떠(capturePage, 화면 배율 그대로) 문서\Cat Talk\chatting에 PNG로 저장.
+// 기록은 종류·개수·결과 코드만 남긴다(대화 내용·파일 경로 없음)
+const chatExport = createChatExport({ fs: fs.promises, path, documentsDir: () => app.getPath('documents'), clipboard });
+const fromMainWindow = (e) => !!win && !win.isDestroyed() && e.sender === win.webContents;
+const exportFailed = (kind, error) => {
+  log.main('chat_export', { kind, ok: false, code: String(error?.code || error?.message || error).slice(0, 40) });
+  return { ok: false };
+};
+ipcMain.handle('export:start', async (e) => {
+  if (!fromMainWindow(e)) return { ok: false };
+  try {
+    return { ok: true, ...(await chatExport.start()) };
+  } catch (error) {
+    return exportFailed('start', error);
+  }
+});
+ipcMain.handle('export:capture', async (e, args) => {
+  if (!fromMainWindow(e)) return { ok: false };
+  const r = args && args.rect;
+  const [width, height] = win.getContentSize();
+  if (!r || !['x', 'y', 'width', 'height'].every((k) => Number.isInteger(r[k])) || r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1
+    || r.x + r.width > width || r.y + r.height > height) return { ok: false };
+  try {
+    const image = await win.webContents.capturePage({ x: r.x, y: r.y, width: r.width, height: r.height });
+    if (image.isEmpty()) return exportFailed('capture', 'empty');
+    const { n } = await chatExport.savePng(args.stamp, args.n, image.toPNG());
+    return { ok: true, n };
+  } catch (error) {
+    return exportFailed('capture', error);
+  }
+});
+ipcMain.handle('export:text', async (e, text) => {
+  if (!fromMainWindow(e)) return { ok: false };
+  try {
+    await chatExport.saveText(text);
+    log.main('chat_export', { kind: 'text', ok: true, lines: text.split('\r\n').length });
+    return { ok: true };
+  } catch (error) {
+    return exportFailed('text', error);
+  }
+});
+ipcMain.handle('export:copy', (e, text) => {
+  if (!fromMainWindow(e)) return { ok: false };
+  try {
+    chatExport.copyText(text);
+    log.main('chat_export', { kind: 'copy', ok: true, lines: text.split('\r\n').length });
+    return { ok: true };
+  } catch (error) {
+    return exportFailed('copy', error);
+  }
+});
+// 저장 토스트의 [폴더 열기](사용자 결정 2026-12-08): 문서\Cat Talk\chatting을 탐색기로 연다(파일 선택 없음, 폴더를 새로 만들지 않음).
+// openPath의 오류 문구에는 경로가 들어갈 수 있어 기록에는 고정 코드만 남긴다
+ipcMain.handle('export:open', async (e) => {
+  if (!fromMainWindow(e)) return { ok: false };
+  try {
+    if (await shell.openPath(chatExport.folder())) return exportFailed('open', 'open_failed');
+    log.main('chat_export', { kind: 'open', ok: true });
+    return { ok: true };
+  } catch (error) {
+    return exportFailed('open', error);
+  }
+});
+// 캡처는 장마다 따로 요청하므로 끝난 뒤 렌더러가 한 번 알린다(장 수·메시지 수만)
+ipcMain.on('export:captured', (e, info) => {
+  if (!fromMainWindow(e) || !info) return;
+  log.main('chat_export', { kind: 'capture', ok: info.ok === true, pages: Number(info.pages) || 0, messages: Number(info.messages) || 0 });
+});
 
 // 앱 버전(package.json의 version). 드로어 표시용이며, 업데이트를 붙이면 electron-updater도 이 값을 기준으로 비교한다.
 ipcMain.on('app:get-version', (e) => { e.returnValue = app.getVersion(); });

@@ -20,3 +20,9 @@
    알약 본문 뒤 오른쪽 끝(본문이 줄어든다) */
 .badge{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#e52f2f;color:#fff;
   display:inline-grid;place-items:center;font:700 11px/1 var(--mono);font-variant-numeric:tabular-nums}
+/* 메시지 우클릭 메뉴(채팅 내보내기, 1.2.0 예정): 참여자 ⋯ 메뉴와 같은 모양. 누른 자리(화면 안으로 당김)에 맨 위로 */
+.ctx{position:fixed;z-index:20;min-width:96px;padding:4px;background:var(--surface);border:1px solid color-mix(in srgb, var(--fg) 22%, var(--surface));
+  border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,.16)}
+.ctx button{display:block;width:100%;height:32px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--fg);font:inherit;font-size:13px;
+  text-align:left;white-space:nowrap;cursor:pointer}
+.ctx button:hover{background:var(--line)}

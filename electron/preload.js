@@ -64,6 +64,17 @@ contextBridge.exposeInMainWorld('catTalk', {
     title: (id) => ipcRenderer.invoke('playlist:title', id),
     open: (ids) => ipcRenderer.invoke('playlist:open', ids),
   },
+  // 채팅 내보내기(1.2.0 예정). 저장 위치 = 문서\Cat Talk\chatting. start() → {ok, stamp, next}(캡처 파일명 YYYYMMDDHHmm과 첫 번호),
+  // capture({stamp, n, rect}) → 창의 그 영역(DIP)을 YYYYMMDDHHmm-n.png로(겹치면 다음 번호, {ok, n}), saveText(text) → YYYYMMDDHHmm.txt,
+  // copyText(text) → 클립보드, captured({ok, pages, messages}) → 진단 기록(개수만)
+  chatExport: {
+    start: () => ipcRenderer.invoke('export:start'),
+    capture: (args) => ipcRenderer.invoke('export:capture', args),
+    saveText: (text) => ipcRenderer.invoke('export:text', text),
+    copyText: (text) => ipcRenderer.invoke('export:copy', text),
+    openFolder: () => ipcRenderer.invoke('export:open'),
+    captured: (info) => ipcRenderer.send('export:captured', info),
+  },
   // 플로팅 아바타(1.0.10, 사용자 명세 2026-11-23). 창은 렌더러가 window.open(about:blank, 이름 'cattalk-floating')으로 열고 main이 배치한다.
   // setEnabled는 켜짐 저장, setInteractive는 원형 위 커서 여부(클릭 통과), dragStart/dragEnd는 원형을 누름/놓음(dragEnd → {moved}, false면 클릭),
   // focusMain은 펼칠 때 메인창 포커스, layout·onLayout은 {inward}(라벨·광선이 나가는 화면 안쪽 'left'|'right')

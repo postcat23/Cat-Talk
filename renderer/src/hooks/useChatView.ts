@@ -40,7 +40,10 @@ const EMPTY_TIMELINE: Timeline = { messages: [], hasMore: false, hasNewer: false
 // 반응 이미지는 PNG data URI만 그린다(upstream app.js와 같은 검사)
 const png = (uri: string | undefined) => (uri?.startsWith('data:image/png;base64,') ? uri : undefined);
 
-export interface Toast { id: number; text: string }
+// 안내 토스트. action = 버튼 하나(누르면 토스트를 닫고 실행), showMs = 보이는 시간(없으면 TOAST_MS 4초).
+// 채팅 내보내기 저장 토스트의 [폴더 열기]·10초(사용자 결정 2026-12-08)
+export interface ToastOptions { action?: { label: string; onClick(): void }; showMs?: number }
+export interface Toast extends ToastOptions { id: number; text: string }
 export interface Focus { id: string }   // 점프 대상. 점프마다 새 객체라 같은 메시지로 다시 가도 스크롤한다
 export interface RestoredDraft { text: string }   // 같은 글이어도 복원마다 새 객체라 입력창이 다시 받는다
 // 전송 쿨다운 표시용. key는 쿨다운을 시작할 때마다 올라 진행 링 애니메이션을 처음부터 다시 그린다
@@ -102,7 +105,8 @@ export interface Chat {
   setNickname(uid: string, name: string): Promise<void>;   // 빈 값이면 초기화(기본 Steam 닉네임으로 복귀)
   setBlocked(uid: string, blocked: boolean): Promise<void>;   // 앱 차단·해제(D-033). 성공 안내 없이 목록 변화로 보인다
   refresh(): Promise<void>;
-  notify(text: string): void;   // 안내 토스트(에러 토스트와 같은 자리). 신고 등록 결과 등
+  notify(text: string, options?: ToastOptions): void;   // 안내 토스트(에러 토스트와 같은 자리). 신고 등록 결과 등
+  closeToast(id: number): void;   // 그 토스트가 아직 떠 있으면 닫는다(버튼 토스트의 ×·버튼)
   warn(target: string): Promise<boolean>;   // 경고(D-052): 내 cattalk.warns의 대상 +1. 채팅으로 보내지 않는다
   wanted: WantedEvent | null;                // 띄울 공개수배(차례대로 하나씩, 대상별로 묶임)
   dismissWanted(id: string, result: Extract<WantedResult, 'shown' | 'expired' | 'absent'>): void;   // 끝났거나 버리면 다음 것으로
@@ -244,7 +248,8 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   const showError = useCallback((error: unknown) => {
     setToast({ id: nextToast.current++, text: errorText(error) });
   }, []);
-  const notify = useCallback((text: string) => setToast({ id: nextToast.current++, text }), []);
+  const notify = useCallback((text: string, options?: ToastOptions) => setToast({ id: nextToast.current++, text, ...options }), []);
+  const closeToast = useCallback((id: number) => setToast((current) => (current?.id === id ? null : current)), []);
 
   const applyTimeline = useCallback((next: Timeline) => {
     timelineRef.current = next;
@@ -797,7 +802,7 @@ export function useChatView(pushReaction: ReactionStack['push'], reactionsEnable
   }, [poll]);
 
   return {
-    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, behind, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, saveSettings, saveDraft, sending, hasDraft,
+    items, participants, me, nicknames, blockedUsers, query, live, focus, newest, behind, toast, restoredDraft, byId, setQuery, setLive, loadOlder, loadNewer, jumpTo, send, resend, cooldown, openProfile, openTrade, setNickname, setBlocked, refresh, notify, closeToast, saveSettings, saveDraft, sending, hasDraft,
     warn, wanted, dismissWanted, praise, praised, dismissPraised, event, eventStarted, dismissEvent,
     playlist, playlistMine, playlistCards, playlistAdd, playlistRemove, showRandom,
     blocksReady: shown?.blocks_ready ?? true,
