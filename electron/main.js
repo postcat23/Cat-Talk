@@ -17,7 +17,8 @@ const os = require('os');
 
 const REQUEST_TIMEOUT_MS = 5000;
 const DEV = process.env.CATTALK_DEV === '1';
-const DEV_URL = 'http://localhost:5173';   // vite.config.mts의 DEV_PORT와 맞춘다
+// vite.config.mts의 DEV_PORT와 맞춘다. dev에서만 CATTALK_DEV_URL(localhost 주소만)로 바꿀 수 있다 — 예: ?mock=1(렌더러 목업 대화, 시험용)
+const DEV_URL = /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(process.env.CATTALK_DEV_URL || '') ? process.env.CATTALK_DEV_URL : 'http://localhost:5173';
 const ICON = path.join(__dirname, 'app-icon.ico');
 // 설치본은 실행·읽기 파일(사이드카·Python 소스·패처·호환성 도구)을 asar 밖 resources에 둔다(package.json build.extraResources).
 // dev는 레포 루트. 두 경우 모두 sidecar·src·artifacts의 상대 위치가 같아 사이드카(Python)는 경로를 바꾸지 않는다.
