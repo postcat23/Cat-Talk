@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-08
+
 ### Fixed
 
 - `chat` — 맨 아래에서 채팅을 접을 때 새 메시지가 없는데도 '맨 아래로' 숏컷(최신 메시지 알약)이 바로 뜨던 문제 수정: 안 읽은 메시지가 없고 맨 아래에 있으면 숏컷을 띄우지 않음
