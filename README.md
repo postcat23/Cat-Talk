@@ -2,7 +2,7 @@
 
 # Cat-Talk
 
-![Electron](https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB) ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) [![Release](https://img.shields.io/github/v/release/postcat23/Cat-Talk?logo=github&logoColor=white)](https://github.com/postcat23/Cat-Talk/releases/latest)
+![Electron](https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB) ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) [![Release](https://badgen.net/github/tag/postcat23/Cat-Talk?label=release&icon=github)](https://github.com/postcat23/Cat-Talk/releases/latest)
 
 Bongo Cat 로비 채팅을 데스크톱 메신저처럼 읽고 쓰는 Windows 서드파티 앱.
 
