@@ -320,6 +320,24 @@ worker 글루 `sidecar/steam_invite.py`(업스트림 `Steam`·`LiveConnection` �
 
 ---
 
+## 11. 채팅 내보내기 IPC (Cat-Talk 추가, 1.2.0 예정, 사이드카 밖)
+
+사용자 명세·결정 2026-12-07. 사이드카·worker는 관여하지 않는다 — 렌더러가 고른 메시지로 글·그림을 만들고 main이 파일·클립보드에 쓴다.
+
+- **선택(렌더러, `chat/exportChat.ts`·`hooks/useChatExport.ts`)**: 메시지 우클릭 메뉴 '내보내기' = 시작, 끝 메시지 우클릭 또는 클릭 = 끝(두 끝 포함·순서 무관, 다시 누르면 끝을 바꿈). 범위는 지금 불러온 메시지 안이고, 시작·끝이 목록에서 빠지면 취소(검색을 열어도 취소). 선택 중에는 입력창 자리에 막대(`ExportBar` — 시작만이면 안내 + [취소], 범위가 정해지면 'N개 선택' + [캡처][텍스트 저장][복사][취소], Esc = 취소). 성공하면 선택을 닫고 토스트로 알린다.
+- **포함 규칙**: 사람 채팅만 — 입퇴장 알림 제외(야옹·경고·칭찬·공개수배·이벤트 효과는 대화 목록에 없고 차단한 사람 글은 view에서 이미 빠진다). 아직 로비에 나가지 않은 내 글(`failed`·`pending`·미저장)도 뺀다(`ChatMessage.undelivered`). 결과 불명(`unknown`)은 넣는다.
+- **텍스트**: `닉네임: 내용 (HH:MM)` 한 줄씩(채팅창 표시 이름·24시간, 날짜 구분줄 없음, 글 안 줄바꿈은 공백), 줄 끝 CRLF. 복사도 같은 글.
+- **캡처**: `ExportStage`가 고른 메시지를 채팅창(`[data-chat-scroll]`) 자리·메시지 영역 너비(스크롤바 제외)에 채팅창과 같은 여백·간격으로 이어 그리고(현재 테마, 패널 본체 밖 body에 그려 채팅 투명도와 무관), 보이는 높이 안에서 메시지 사이 간격의 가운데로 끊은 장을 하나씩 보여 준다. 장마다 `capture`를 부르고 main이 그 영역을 `webContents.capturePage`로 떠(화면 배율 그대로) 저장한다. 각 장 높이는 담긴 내용만큼(한 메시지가 혼자 넘치면 그 메시지만 한 장).
+- **preload `catTalk.chatExport`** (모두 메인 창 렌더러에서 온 요청만 받는다):
+  - `start()` → `invoke('export:start')` → `{ok, stamp, next}` — 폴더를 만들고 시각 표식 `YYYYMMDDHHmm`(이 PC 현지 시각)과 첫 번호(그 분에 이미 있는 마지막 번호 + 1)
+  - `capture({stamp, n, rect})` → `invoke('export:capture')` → `{ok, n}` — `rect`(DIP 정수, 창 안)를 떠 `YYYYMMDDHHmm-n.png`로 쓴다('wx' — 이미 있으면 다음 번호, 실제로 쓴 번호를 돌려줌)
+  - `saveText(text)` → `invoke('export:text')` → `{ok}` — `YYYYMMDDHHmm.txt`(같은 분에 또 쓰면 `-2.txt`, `-3.txt` …), UTF-8 BOM + 받은 글 그대로
+  - `copyText(text)` → `invoke('export:copy')` → `{ok}` — 클립보드
+  - `openFolder()` → `invoke('export:open')` → `{ok}` — `shell.openPath`로 저장 폴더를 탐색기로 연다(파일 선택 없음, 폴더를 만들지 않음 — 없으면 `ok:false`). 사진·텍스트 저장 성공 토스트의 [폴더 열기](누르면 토스트를 닫음, 저장 토스트는 10초 — 사용자 결정 2026-12-08)
+  - `captured({ok, pages, messages})` → `send('export:captured')` — 진단 기록용
+- **저장 위치**: `문서\Cat Talk\chatting`(`app.getPath('documents')`, 없으면 만든다). 명세는 설치 폴더였지만 electron-builder 제거기가 자동 업데이트·제거 때 설치 폴더를 통째로 지워(`uninstaller.nsh` `RMDir /r $INSTDIR`) 문서 폴더로 정했다(사용자 결정). 앱은 이 파일을 지우지 않는다.
+- **진단 로그**: main.log `chat_export{kind:'capture'|'text'|'copy'|'start'|'open', ok, pages|messages|lines, code}` — 개수·결과 코드만, 대화 내용·파일 경로는 남기지 않는다.
+
 ## 부록 — 소스 매핑
 
 | 영역 | 파일 |
