@@ -1,7 +1,9 @@
-// Cat-Talk 게임 패처. 게임 어셈블리(Assembly-CSharp.dll)를 Mono.Cecil로 읽어 훅 다섯 묶음을 함께 넣는다.
+// Cat-Talk 게임 패처. 게임 어셈블리(Assembly-CSharp.dll)를 Mono.Cecil로 읽어 훅 여섯 묶음을 함께 넣는다.
 // 게임 어셈블리를 로드·실행하지 않는다. 패치 세트 버전: 1 = 상자 자동 오픈만, 2 = 상자 자동 오픈 + 투명화,
 //   3 = 상자 자동 오픈 + 투명화 + 차단 멤버 고양이 숨김, 4 = 3 + 투명화 중 내 고양이 획득 팝업 숨김,
-//   5 = 4 + 투명화 루트 후크(내 고양이 주변 UI 전체 숨김·열린 게임 메뉴 닫기). 세트는 누적이다(높은 버전은 낮은 버전의 훅을 모두 포함).
+//   5 = 4 + 투명화 루트 후크(내 고양이 주변 UI 전체 숨김·열린 게임 메뉴 닫기),
+//   6 = 5 + 투명화 고양이 밖 레이어(이모트 화면 효과 레이어·로비 고양이 컨테이너 숨김, 눈덩이 조준 해제).
+//   세트는 누적이다(높은 버전은 낮은 버전의 훅을 모두 포함).
 // 상자 자동 오픈(D-019): Shop.TimerUpdate 상태머신 MoveNext의 "ChestIsReady = true; OnChestReady();" 직후에
 //   "if (File.Exists(<플래그>)) this._shopItem.Buy();"를 삽입한다.
 // 투명화(D-028): 고양이마다 하나인 TranslucentOnHover의 알파 경로에 플래그를 건다. 삽입은 여덟 곳이다.
@@ -44,6 +46,22 @@
 //   EmoteDonut에 정적 메서드 하나(CatTalkCloseMenu: _menu가 private이라 그 타입 안에 둔다), TranslucentOnHover에 인스턴스 필드 하나(CatTalkRoot)를 더한다.
 //   입력 차단(도넛·말풍선 게이트, 호버 두 곳)과 획득 팝업 게이트는 그대로 둔다 — 알파와 달리 커서 거리·Enter 입력과 큐 적체를 막는다.
 //   대상 메서드(TranslucentOnHover·EmoteDonut·ToggleGameObject)는 Cat Talk 연결 지문 범위 밖이다(업스트림 FeatureProbe 대상 목록 실측).
+// 투명화 화면 효과 레이어(D-059, 세트 6): 게임 빌드 27118265(2026-12-07)부터 이모트가 화면에 남기는 효과(로켓 폭발 FrameAnimation,
+//   눈덩이 화면 착탄 자국 Image)를 고양이 밖 최상위 레이어 ScreenEffectsCanvas/ScreenEffects(BongoCat.Emotes.ScreenEffects.Instance)에 만든다
+//   (그전 빌드 27063069까지는 각각 고양이 안 EmoteSpawner·MainCat/EmoteDonut/SnowballAimer 아래라 루트 그룹을 따라 숨었다). 로비 고양이 루트 그룹·
+//   내 고양이 루트 그룹(세트 5) 어느 쪽에도 들지 않아 투명화 중에도 보였다. 레이어를 통째로 투명화 규칙에 태운다(효과별 훅 없음).
+//   ScreenEffects에 정적 메서드 하나(CatTalkScreen(목표): 레이어 오브젝트의 CanvasGroup — 없으면 붙인다 — 알파 = 목표 0이면 0, 아니면 1)를 더하고,
+//   SetTranslucentSmooth의 루트 블록 바로 다음(그 블록의 분기도 이리로)에서 모든 고양이가 부른다. 목표 0은 투명화 블록만 만든다(세트 5와 같은 판정).
+//   대상 타입(ScreenEffects)은 Cat Talk 연결 지문 범위 밖이다. 레이어 아래 효과는 그대로 재생·정리되고 보이지만 않는다(끄면 남은 효과가 다시 보인다).
+// 투명화 로비 고양이 컨테이너·조준 해제(D-060, 세트 6에 합침 — 1.2.1 발행 전): 로비 고양이 등장 구름(Cat_Multiplayer/.../Popup FrameAnimation,
+//   Explosion_0~6)은 고양이 루트 그룹 안이지만, 게임이 입장 고양이를 LobbyMemberInstance.Start에서 켜고 그 고양이 컴포넌트의 Start(투명화 알파 0,
+//   구름 재생)는 그 뒤에 돈다 — 그 사이 그려지면 프리팹 그대로(알파 1, Popup 켜짐·첫 프레임)가 보인다. 그래서 게임이 로비 고양이를 모두 넣는
+//   컨테이너(SteamMultiplayer.Instance.Root = 씬 OtherCats/OtherCats)를 화면 효과 레이어와 같은 규칙에 태운다: 투명화 중에는 컨테이너가 이미
+//   알파 0이라 고양이가 켜지는 순간부터 가려진다(고양이별 훅 없음). 슬롯 미리보기(OtherCats/EmptyCats)는 컨테이너 밖이라 그대로다.
+//   눈덩이 조준(SnowballAimer.IsAiming: 커서 숨김·창이 클릭을 받음)은 목표 0(투명화)이 되면 게임 우클릭/Esc 취소와 같은 경로
+//   (EndAim(); IsThrowing = false;)로 끝낸다 — 눈덩이는 Fire에서만 소모되므로 남는다. 투명화 중에는 도넛이 막혀 조준을 새로 시작할 수 없다.
+//   CatTalkScreen(목표)이 레이어 둘(CatTalkLayer: CanvasGroup 없으면 붙이고 알파 = 목표 0이면 0, 아니면 1)과 조준 해제(SnowballAimer.CatTalkEndAim)를
+//   부른다. 대상 타입(SteamMultiplayer의 Instance·Root 읽기, SnowballAimer)은 지문 범위 밖이다(필드·메서드를 읽거나 더할 뿐 게임 본문은 그대로).
 // 게임 런타임 어셈블리는 스트리핑돼 공개 Unity API도 없을 수 있다(실측: CanvasGroup.set_blocksRaycasts 없음).
 // 그래서 patch·verify는 결과의 모든 참조를 게임 Managed 폴더에서 해석해 보고, 하나라도 안 되면 거부한다.
 // 명령: inspect <dll> | patch <in> <out> <flag> <managedDir> | verify <orig> <patched> <flag> <managedDir>
@@ -109,6 +127,13 @@ sealed class Target {
     internal MethodReference OpEquality, OpImplicit, GetGameObject, GoGetComponent, GoSetActive, GoActiveSelf;
     internal List<int> RootStartMarkers, RootSmoothMarkers, CloseMenuCalls;   // stfld CatTalkRoot(Start), ldfld CatTalkRoot(Smooth), CatTalkCloseMenu 호출
 
+    // 투명화 고양이 밖 레이어(D-059 화면 효과 레이어, D-060 로비 고양이 컨테이너·조준 해제 — 세트 6)
+    internal TypeDefinition Screen, Multiplayer, Aimer;
+    internal FieldDefinition ScreenInstance, MultiplayerInstance, MultiplayerRoot, AimerInstance, AimerIsAiming, AimerIsThrowing;
+    internal MethodDefinition AimerEndAim;                            // 게임 조준 끝내기(private)
+    internal MethodDefinition ScreenMethod, LayerMethod, EndAimMethod;   // 패치가 더하는 메서드(없으면 null)
+    internal List<int> ScreenCalls;   // Smooth의 call ScreenEffects::CatTalkScreen 위치
+
     internal const string FlagName = "CatTalkAutoChest.on";
     internal const string TransparentFlagName = "CatTalkTransparent.on";
     internal const string StateFieldName = "CatTalkTransparent";
@@ -130,6 +155,10 @@ sealed class Target {
     internal const int ItemPopupInsert = 2;   // ldsfld CatTalkTransparent; brtrue <게임의 '오브젝트 없음' ret>
     internal const string RootFieldName = "CatTalkRoot", CloseMenuName = "CatTalkCloseMenu";
     internal const int RootStartInsert = 12, RootSmoothInsert = 17;   // Start(투명화 블록 앞), SetTranslucentSmooth(투명화 블록 다음)
+    internal const string ScreenTypeName = "BongoCat.Emotes.ScreenEffects", ScreenMethodName = "CatTalkScreen", LayerMethodName = "CatTalkLayer";
+    internal const string MultiplayerTypeName = "BongoCat.Multiplayer.SteamMultiplayer";
+    internal const string AimerTypeName = "BongoCat.Emotes.SnowballAimer", EndAimName = "CatTalkEndAim";
+    internal const int ScreenSmoothInsert = 2;   // SetTranslucentSmooth(루트 블록 다음): ldloc.0; call CatTalkScreen
 
     static T One<T>(IEnumerable<T> items, string code) where T : class {
         var list = items.ToList();
@@ -175,6 +204,7 @@ sealed class Target {
         t.FindHidden(module);
         t.FindItemPopup(module);
         t.FindRoot(module);
+        t.FindScreen(module);
         return t;
     }
 
@@ -549,8 +579,77 @@ sealed class Target {
         }
     }
 
+    // 투명화 고양이 밖 레이어 대상(D-059·D-060, 세트 6). FindHidden·FindRoot 뒤에 부른다(MemberStart, Smooth와 루트 블록 위치를 쓴다).
+    // 화면 효과 레이어 = 게임이 ScreenEffects.Awake에서 Instance로 거는 오브젝트(씬 ScreenEffectsCanvas/ScreenEffects). 레이어를 쓰는 효과 목록에는
+    // 묶지 않는다 — 게임이 효과를 더하거나 빼도 훅은 그대로 맞고, 레이어를 안 쓰게 되면 훅은 아무것도 가리지 않을 뿐이다.
+    // 로비 고양이 컨테이너 = SteamMultiplayer.Instance.Root(Awake가 Instance를 걸고, 입장 고양이를 LobbyMemberInstance.Start가 그 아래로 옮긴다).
+    void FindScreen(ModuleDefinition module) {
+        Screen = One(module.GetTypes().Where(x => x.FullName == ScreenTypeName), "screen_type");
+        ScreenInstance = One(Screen.Fields.Where(f => f.Name == "Instance" && f.IsStatic && f.IsPublic && f.FieldType.FullName == Screen.FullName), "screen_instance");
+        var awake = One(Screen.Methods.Where(m => m.Name == "Awake" && !m.IsStatic && m.HasBody && m.Parameters.Count == 0), "screen_awake");
+        if (!awake.Body.Instructions.Any(i => i.OpCode == OpCodes.Stsfld && Same(i.Operand as FieldReference, ScreenInstance))) throw new Incompatible("screen_awake_shape");
+
+        Multiplayer = One(module.GetTypes().Where(x => x.FullName == MultiplayerTypeName), "multiplayer_type");
+        MultiplayerInstance = One(Multiplayer.Fields.Where(f => f.Name == "Instance" && f.IsStatic && f.IsPublic && f.FieldType.FullName == Multiplayer.FullName), "multiplayer_instance");
+        MultiplayerRoot = One(Multiplayer.Fields.Where(f => f.Name == "Root" && !f.IsStatic && f.IsPublic && f.FieldType.FullName == "UnityEngine.Transform"), "multiplayer_root");
+        var mpAwake = One(Multiplayer.Methods.Where(m => m.Name == "Awake" && !m.IsStatic && m.HasBody && m.Parameters.Count == 0), "multiplayer_awake");
+        if (!mpAwake.Body.Instructions.Any(i => i.OpCode == OpCodes.Stsfld && Same(i.Operand as FieldReference, MultiplayerInstance))) throw new Incompatible("multiplayer_awake_shape");
+        // 입장 고양이가 컨테이너 아래로 가는지: LobbyMemberInstance.Start의 "cat.transform.SetParent(SteamMultiplayer.Instance.Root)"(정확히 한 곳)
+        var ms = MemberStart.Body.Instructions;
+        if (Enumerable.Range(1, Math.Max(0, ms.Count - 2)).Count(k => ms[k].OpCode == OpCodes.Ldfld && Same(ms[k].Operand as FieldReference, MultiplayerRoot)
+            && ms[k - 1].OpCode == OpCodes.Ldsfld && Same(ms[k - 1].Operand as FieldReference, MultiplayerInstance) && CallsNamed(ms[k + 1], "Transform", "SetParent")) != 1)
+            throw new Incompatible("multiplayer_root_shape");
+
+        Aimer = One(module.GetTypes().Where(x => x.FullName == AimerTypeName), "aimer_type");
+        AimerInstance = One(Aimer.Fields.Where(f => f.Name == "Instance" && f.IsStatic && f.IsPublic && f.FieldType.FullName == Aimer.FullName), "aimer_instance");
+        AimerIsAiming = One(Aimer.Fields.Where(f => f.Name == "IsAiming" && !f.IsStatic && f.FieldType.MetadataType == MetadataType.Boolean), "aimer_isaiming");
+        AimerIsThrowing = One(Aimer.Fields.Where(f => f.Name == "IsThrowing" && !f.IsStatic && f.FieldType.MetadataType == MetadataType.Boolean), "aimer_isthrowing");
+        AimerEndAim = One(Aimer.Methods.Where(m => m.Name == "EndAim" && !m.IsStatic && m.HasBody && m.Parameters.Count == 0 && m.ReturnType.MetadataType == MetadataType.Void), "aimer_endaim");
+        var aimAwake = One(Aimer.Methods.Where(m => m.Name == "Awake" && !m.IsStatic && m.HasBody && m.Parameters.Count == 0), "aimer_awake");
+        if (!aimAwake.Body.Instructions.Any(i => i.OpCode == OpCodes.Stsfld && Same(i.Operand as FieldReference, AimerInstance))) throw new Incompatible("aimer_awake_shape");
+        // EndAim이 조준을 끄고(IsAiming = false), 게임 취소(우클릭·Esc)가 "EndAim(); IsThrowing = false;"인지 — 조준 해제는 이 경로를 그대로 따른다
+        var ea = AimerEndAim.Body.Instructions;
+        bool endsAim = Enumerable.Range(2, Math.Max(0, ea.Count - 2)).Any(k => ea[k].OpCode == OpCodes.Stfld && Same(ea[k].Operand as FieldReference, AimerIsAiming)
+            && ea[k - 1].OpCode == OpCodes.Ldc_I4_0 && ea[k - 2].OpCode == OpCodes.Ldarg_0);
+        if (!endsAim) throw new Incompatible("aimer_endaim_shape");
+        var aimUpdate = One(Aimer.Methods.Where(m => m.Name == "Update" && !m.IsStatic && m.HasBody && m.Parameters.Count == 0), "aimer_update");
+        var au = aimUpdate.Body.Instructions;
+        bool cancels = Enumerable.Range(0, Math.Max(0, au.Count - 4)).Any(k => au[k].OpCode == OpCodes.Ldarg_0
+            && (au[k + 1].OpCode == OpCodes.Call || au[k + 1].OpCode == OpCodes.Callvirt) && Same(au[k + 1].Operand as MethodReference, AimerEndAim)
+            && au[k + 2].OpCode == OpCodes.Ldarg_0 && au[k + 3].OpCode == OpCodes.Ldc_I4_0
+            && au[k + 4].OpCode == OpCodes.Stfld && Same(au[k + 4].Operand as FieldReference, AimerIsThrowing));
+        if (!cancels) throw new Incompatible("aimer_cancel_shape");
+
+        ScreenMethod = Screen.Methods.SingleOrDefault(m => m.Name == ScreenMethodName);
+        LayerMethod = Screen.Methods.SingleOrDefault(m => m.Name == LayerMethodName);
+        EndAimMethod = Aimer.Methods.SingleOrDefault(m => m.Name == EndAimName);
+        var s = Smooth.Body.Instructions;
+        ScreenCalls = Enumerable.Range(0, s.Count).Where(i => {
+            var r = s[i].Operand as MethodReference;
+            return s[i].OpCode == OpCodes.Call && r != null && r.Name == ScreenMethodName && r.DeclaringType.FullName == ScreenTypeName;
+        }).ToList();
+    }
+
+    // 화면 효과 블록 위치(루트 블록이 있을 때만 의미가 있다): Smooth의 루트 블록 바로 다음
+    internal int ScreenSmoothAt { get { return RootSmoothAt + RootSmoothInsert; } }
+
+    // 고양이 밖 레이어 훅(메서드 셋 + 호출 하나)이 전부 제자리에 있는지. 전부 없으면 false, 일부만 있으면 호환 안 됨
+    // (1.2.1-beta.1의 세트 6처럼 CatTalkScreen만 있고 CatTalkLayer·CatTalkEndAim이 없는 것도 여기서 거부된다).
+    internal bool ScreenHooked {
+        get {
+            bool any = ScreenMethod != null || LayerMethod != null || EndAimMethod != null || ScreenCalls.Count > 0;
+            if (!any) return false;
+            bool whole = ScreenMethod != null && ScreenMethod.IsStatic && ScreenMethod.HasBody
+                && LayerMethod != null && LayerMethod.IsStatic && LayerMethod.HasBody
+                && EndAimMethod != null && EndAimMethod.IsStatic && EndAimMethod.HasBody
+                && ScreenCalls.Count == 1 && ScreenCalls[0] == ScreenSmoothAt + ScreenSmoothInsert - 1;
+            if (!whole) throw new Incompatible("screen_partial");
+            return true;
+        }
+    }
+
     // 패치가 더한 메서드 전부(본문 전체가 패치 산출물)
-    internal MethodDefinition[] Added { get { return HiddenAdded.Concat(new[] { CloseMenuMethod }.Where(m => m != null)).ToArray(); } }
+    internal MethodDefinition[] Added { get { return HiddenAdded.Concat(new[] { CloseMenuMethod, ScreenMethod, LayerMethod, EndAimMethod }.Where(m => m != null)).ToArray(); } }
 
     static TypeReference IteratorStateMachine(MethodDefinition m) {
         var attrs = m.CustomAttributes.Where(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.IteratorStateMachineAttribute").ToList();
@@ -650,10 +749,10 @@ static class Program {
         }
     }
 
-    const int PatchVersion = 5;
+    const int PatchVersion = 6;
     // 인자 규약 버전. 1 = patch/verify 3인자, 2 = Managed 인자 추가(D-028). 규약이나 PatchVersion을 바꾸면
     // electron/auto-chest.js의 기대값(PATCHER_CLI·PATCH_VERSION)도 같이 바꾼다. 앱은 다르면 설치를 막는다(D-029).
-    // 패치 세트 3(D-033 3단계)은 인자 규약을 바꾸지 않았다(inspect 출력에 hiddenFile만 더함). 세트 4(D-046)·5(D-047)도 그대로다.
+    // 패치 세트 3(D-033 3단계)은 인자 규약을 바꾸지 않았다(inspect 출력에 hiddenFile만 더함). 세트 4(D-046)·5(D-047)·6(D-059·D-060)도 그대로다.
     const int CliVersion = 2;
 
     // 앱이 기대하는 패처인지 판정하는 용도. 기기마다 빌드하는 산출물이라 소스보다 오래된 패처가 남을 수 있다.
@@ -662,7 +761,7 @@ static class Program {
     }
 
     // 패치 세트 버전. 0 = 원본, 1 = 상자 자동 오픈만, 2 = + 투명화, 3 = + 차단 멤버 고양이 숨김, 4 = + 투명화 중 획득 팝업 숨김,
-    // 5 = + 투명화 루트 후크.
+    // 5 = + 투명화 루트 후크, 6 = + 투명화 고양이 밖 레이어(화면 효과 레이어·로비 고양이 컨테이너)와 조준 해제.
     // 그 밖의 조합은 우리가 만든 적 없는 상태다.
     static int Version(Target t) {
         bool chest = t.Markers.Count == 1 && t.Markers[0] == t.AnchorIndex + 1;
@@ -675,7 +774,9 @@ static class Program {
         if (popup && !hidden) throw new Incompatible("marker_unexpected");
         bool root = t.RootHooked;
         if (root && !popup) throw new Incompatible("marker_unexpected");
-        return root ? 5 : popup ? 4 : hidden ? 3 : transparent ? 2 : chest ? 1 : 0;
+        bool screen = t.ScreenHooked;
+        if (screen && !root) throw new Incompatible("marker_unexpected");
+        return screen ? 6 : root ? 5 : popup ? 4 : hidden ? 3 : transparent ? 2 : chest ? 1 : 0;
     }
 
     static string State(Target t) { return Version(t) == 0 ? "clean" : "patched"; }
@@ -701,7 +802,7 @@ static class Program {
         var t = Target.Find(module);
         int version = Version(t);
         if (version == PatchVersion) return Emit(3, new Dictionary<string, object> { { "ok", true }, { "state", "patched" }, { "patchVersion", version }, { "skipped", true } });
-        // 이전 세트(v1·v2·v3)로 패치된 입력은 없는 훅만 더한다. 플래그가 다르면 게임이 옮겨진 것이라 원본에서 다시 패치해야 한다.
+        // 이전 세트(v1~v5)로 패치된 입력은 없는 훅만 더한다. 플래그가 다르면 게임이 옮겨진 것이라 원본에서 다시 패치해야 한다.
         if (version >= 1 && !string.Equals((string)t.MoveNext.Body.Instructions[t.Markers[0]].Operand, flag, StringComparison.Ordinal)) throw new Incompatible("upgrade_flag_mismatch");
 
         // File.Exists는 게임 어셈블리가 이미 참조하는 코어 라이브러리(mscorlib) 기준으로 참조를 만든다.
@@ -714,7 +815,8 @@ static class Program {
         if (version < 2) inserted += InsertTransparent(module, t, TransparentFlag(flag), exists);
         if (version < 3) inserted += InsertHidden(module, t, HiddenFile(flag), fileType, exists);
         if (version < 4) inserted += InsertItemPopup(t);
-        inserted += InsertRoot(module, t);
+        if (version < 5) inserted += InsertRoot(module, t);
+        inserted += InsertScreen(module, t);
         // 삽입으로 거리가 늘어 sbyte 범위(-128~127)를 넘는 기존 짧은 분기는 같은 의미의 긴 분기로 바꾼다.
         // (실측: bgt.s가 삽입 구간을 건너뛰며 범위를 넘어 Cecil이 잘못된 오프셋을 썼다.) 그 외 명령은 그대로.
         // 더한 메서드는 처음부터 긴 분기만 쓴다.
@@ -1144,6 +1246,92 @@ static class Program {
         return seqStart.Count + seqSmooth.Count + close.Body.Instructions.Count;
     }
 
+    // 투명화 고양이 밖 레이어(D-059·D-060, 세트 6). 루트 블록(세트 5)이 이미 있는 본문에 넣는다(이전 세트 입력이면 위에서 방금 넣었다).
+    static int InsertScreen(ModuleDefinition module, Target t) {
+        var sys = module.TypeSystem;
+        var groupType = t.HoverAlpha.FieldType;
+        var setAlpha = Accessor("set_alpha", groupType, sys.Void, sys.Single);
+        var goType = t.GoSetActive.DeclaringType;
+        // GameObject.AddComponent<CanvasGroup>()는 세트 5와 같은 참조다(런타임 CoreModule에 있음, 해석 검증이 다시 본다).
+        var addOpen = new MethodReference("AddComponent", sys.Void, goType) { HasThis = true };
+        var tParam = new GenericParameter("T", addOpen);
+        addOpen.GenericParameters.Add(tParam);
+        addOpen.ReturnType = tParam;
+        var addGroup = new GenericInstanceMethod(addOpen);
+        addGroup.GenericArguments.Add(groupType);
+        var getGroup = new GenericInstanceMethod(t.GoGetComponent);
+        getGroup.GenericArguments.Add(groupType);
+        var attrs = MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig;
+
+        // internal static void ScreenEffects.CatTalkLayer(GameObject layer, float target): 레이어 알파 = 목표 0(투명화)이면 0, 아니면 1.
+        //   var g = layer.GetComponent<CanvasGroup>(); if (!g) { g = layer.AddComponent<CanvasGroup>(); if (!g) return; } g.alpha = (target == 0) ? 0 : 1;
+        // 씬의 두 레이어 오브젝트에는 CanvasGroup이 없다(실측) — 처음 부를 때 하나 붙이고, 그 뒤로는 그 그룹을 쓴다.
+        var layer = new MethodDefinition(Target.LayerMethodName, attrs, sys.Void);
+        layer.Parameters.Add(new ParameterDefinition("layer", ParameterAttributes.None, goType));
+        layer.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, sys.Single));
+        layer.Body.Variables.Add(new VariableDefinition(groupType));
+        layer.Body.InitLocals = true;
+        var il = layer.Body.GetILProcessor();
+        var ret = il.Create(OpCodes.Ret);
+        var set = il.Create(OpCodes.Ldloc_0);
+        Append(il,
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Callvirt, getGroup), il.Create(OpCodes.Stloc_0),
+            il.Create(OpCodes.Ldloc_0), il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brtrue, set),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Callvirt, addGroup), il.Create(OpCodes.Stloc_0),
+            il.Create(OpCodes.Ldloc_0), il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brfalse, ret),
+            set, il.Create(OpCodes.Ldarg_1), il.Create(OpCodes.Ldc_R4, 0f), il.Create(OpCodes.Ceq), il.Create(OpCodes.Ldc_I4_0), il.Create(OpCodes.Ceq), il.Create(OpCodes.Conv_R4),
+            il.Create(OpCodes.Callvirt, setAlpha),
+            ret);
+        layer.Body.MaxStackSize = 3;
+        t.Screen.Methods.Add(layer);
+
+        // internal static void SnowballAimer.CatTalkEndAim(): 조준 중이면 게임 취소(우클릭·Esc)와 같은 경로로 끝낸다. EndAim이 private이라 그 타입 안에 둔다.
+        //   var a = Instance; if (!a || !a.IsAiming) return; a.EndAim(); a.IsThrowing = false;
+        var endAim = new MethodDefinition(Target.EndAimName, attrs, sys.Void);
+        il = endAim.Body.GetILProcessor();
+        ret = il.Create(OpCodes.Ret);
+        Append(il,
+            il.Create(OpCodes.Ldsfld, t.AimerInstance), il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brfalse, ret),
+            il.Create(OpCodes.Ldsfld, t.AimerInstance), il.Create(OpCodes.Ldfld, t.AimerIsAiming), il.Create(OpCodes.Brfalse, ret),
+            il.Create(OpCodes.Ldsfld, t.AimerInstance), il.Create(OpCodes.Callvirt, t.AimerEndAim),
+            il.Create(OpCodes.Ldsfld, t.AimerInstance), il.Create(OpCodes.Ldc_I4_0), il.Create(OpCodes.Stfld, t.AimerIsThrowing),
+            ret);
+        endAim.Body.MaxStackSize = 2;
+        t.Aimer.Methods.Add(endAim);
+
+        // internal static void ScreenEffects.CatTalkScreen(float target): 고양이 루트 그룹 밖 두 레이어를 투명화 규칙에 태우고, 목표 0이면 조준을 끝낸다.
+        //   if (Instance) CatTalkLayer(Instance.gameObject, target);                       // 화면 효과 레이어(D-059)
+        //   var m = SteamMultiplayer.Instance; if (m && m.Root) CatTalkLayer(m.Root.gameObject, target);   // 로비 고양이 컨테이너(D-060)
+        //   if (target == 0) SnowballAimer.CatTalkEndAim();                                 // 눈덩이 조준 해제(D-060)
+        var screen = new MethodDefinition(Target.ScreenMethodName, attrs, sys.Void);
+        screen.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, sys.Single));
+        il = screen.Body.GetILProcessor();
+        ret = il.Create(OpCodes.Ret);
+        var root = il.Create(OpCodes.Ldsfld, t.MultiplayerInstance);
+        var aim = il.Create(OpCodes.Ldarg_0);
+        Append(il,
+            il.Create(OpCodes.Ldsfld, t.ScreenInstance), il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brfalse, root),
+            il.Create(OpCodes.Ldsfld, t.ScreenInstance), il.Create(OpCodes.Callvirt, t.GetGameObject), il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Call, layer),
+            root, il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brfalse, aim),
+            il.Create(OpCodes.Ldsfld, t.MultiplayerInstance), il.Create(OpCodes.Ldfld, t.MultiplayerRoot), il.Create(OpCodes.Call, t.OpImplicit), il.Create(OpCodes.Brfalse, aim),
+            il.Create(OpCodes.Ldsfld, t.MultiplayerInstance), il.Create(OpCodes.Ldfld, t.MultiplayerRoot), il.Create(OpCodes.Callvirt, t.GetGameObject),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Call, layer),
+            aim, il.Create(OpCodes.Ldc_R4, 0f), il.Create(OpCodes.Bne_Un, ret),
+            il.Create(OpCodes.Call, endAim),
+            ret);
+        screen.Body.MaxStackSize = 2;
+        t.Screen.Methods.Add(screen);
+
+        // SetTranslucentSmooth: 루트 블록 바로 다음(그 블록의 분기도 이리로 — 모든 고양이·모든 경로가 지난다) — ScreenEffects.CatTalkScreen(목표)
+        var smooth = t.Smooth.Body;
+        il = smooth.GetILProcessor();
+        var next = smooth.Instructions[t.ScreenSmoothAt];
+        var seq = new List<Instruction> { il.Create(OpCodes.Ldloc_0), il.Create(OpCodes.Call, screen) };
+        InsertBeforeRetarget(smooth, next, seq);
+        if (smooth.MaxStackSize < 3) smooth.MaxStackSize = 3;
+        return seq.Count + layer.Body.Instructions.Count + endAim.Body.Instructions.Count + screen.Body.Instructions.Count;
+    }
+
     // target 앞에 seq를 넣고, target으로 가던 분기·switch·예외 처리 경계를 seq 처음으로 옮긴다(모든 경로가 블록을 지나게).
     static void InsertBeforeRetarget(MethodBody body, Instruction target, List<Instruction> seq) {
         var il = body.GetILProcessor();
@@ -1278,10 +1466,10 @@ static class Program {
         if (Version(tb) != PatchVersion) throw new Incompatible("verify_not_patched");
         var ma = a.GetTypes().SelectMany(t => t.Methods).ToDictionary(m => m.FullName);
         var mb = b.GetTypes().SelectMany(t => t.Methods).ToDictionary(m => m.FullName);
-        // 패치가 더하는 메서드는 숨김 넷(CatTalkListed·CatTalkHide·CatTalkVisible·CatTalkPoll)과 메뉴 닫기 하나(EmoteDonut.CatTalkCloseMenu)뿐이다.
-        // 그 밖의 메서드 차이는 거부한다.
+        // 패치가 더하는 메서드는 숨김 넷(CatTalkListed·CatTalkHide·CatTalkVisible·CatTalkPoll), 메뉴 닫기 하나(EmoteDonut.CatTalkCloseMenu),
+        // 고양이 밖 레이어 셋(ScreenEffects.CatTalkScreen·CatTalkLayer, SnowballAimer.CatTalkEndAim)뿐이다. 그 밖의 메서드 차이는 거부한다.
         var addedMethods = new HashSet<string>(tb.Added.Select(m => m.FullName));
-        if (addedMethods.Count != 5 || !ma.Keys.OrderBy(k => k).SequenceEqual(mb.Keys.Where(k => !addedMethods.Contains(k)).OrderBy(k => k)))
+        if (addedMethods.Count != 8 || !ma.Keys.OrderBy(k => k).SequenceEqual(mb.Keys.Where(k => !addedMethods.Contains(k)).OrderBy(k => k)))
             throw new Incompatible("verify_method_set");
         // 패치가 더하는 필드는 정확히 다섯이다(투명화 둘, 숨김 둘, 루트 하나). 그 밖의 타입·필드 차이는 거부한다.
         Func<FieldDefinition, bool> added = f => f == tb.StateField || f == tb.NextPollField || f == tb.HiddenIdsField || f == tb.HiddenPollField || f == tb.RootField;
@@ -1291,7 +1479,7 @@ static class Program {
         // 메서드별 삽입 구간(시작, 길이). 이 구간을 뺀 나머지는 원본과 같아야 한다.
         var sites = new Dictionary<string, int[]> {
             { ta.MoveNext.FullName, new[] { tb.AnchorIndex + 1, tb.InsertLength } },
-            { ta.Smooth.FullName, new[] { tb.SmoothAnchor + 1, Target.SmoothInsert + Target.RootSmoothInsert } },   // 투명화 블록 + 루트 블록(이어 붙음)
+            { ta.Smooth.FullName, new[] { tb.SmoothAnchor + 1, Target.SmoothInsert + Target.RootSmoothInsert + Target.ScreenSmoothInsert } },   // 투명화 블록 + 루트 블록 + 화면 효과 블록(이어 붙음)
             { ta.Layer.FullName, new[] { tb.LayerAnchor + 1, Target.LayerInsert } },
             { ta.OverUI.FullName, new[] { tb.OverUIAnchor + 1, Target.OverUIInsert } },
             { ta.HoverFilter.FullName, new[] { 0, Target.FilterInsert } },
@@ -1334,9 +1522,10 @@ static class Program {
         bool hiddenOk = HiddenSequencesOk(tb, HiddenFile(flag));
         bool popupOk = ItemPopupSequenceOk(tb);
         bool rootOk = RootSequencesOk(tb);
+        bool screenOk = ScreenSequencesOk(tb);
         bool branchesOk = tb.Patched.Concat(tb.Added).All(m => BranchTargetsResolved(m.Body));
-        bool ok = diffs == 0 && seqOk && transparentOk && hiddenOk && popupOk && rootOk && branchesOk && tb.MoveNext.Body.MaxStackSize >= Math.Max(ta.MoveNext.Body.MaxStackSize, 2);
-        var o = new Dictionary<string, object> { { "ok", ok }, { "patchVersion", Version(tb) }, { "methodsCompared", compared }, { "methodDiffs", diffs }, { "insertSequenceOk", seqOk }, { "transparentSequenceOk", transparentOk }, { "hiddenSequenceOk", hiddenOk }, { "itemPopupSequenceOk", popupOk }, { "rootSequenceOk", rootOk }, { "branchTargetsOk", branchesOk },
+        bool ok = diffs == 0 && seqOk && transparentOk && hiddenOk && popupOk && rootOk && screenOk && branchesOk && tb.MoveNext.Body.MaxStackSize >= Math.Max(ta.MoveNext.Body.MaxStackSize, 2);
+        var o = new Dictionary<string, object> { { "ok", ok }, { "patchVersion", Version(tb) }, { "methodsCompared", compared }, { "methodDiffs", diffs }, { "insertSequenceOk", seqOk }, { "transparentSequenceOk", transparentOk }, { "hiddenSequenceOk", hiddenOk }, { "itemPopupSequenceOk", popupOk }, { "rootSequenceOk", rootOk }, { "screenSequenceOk", screenOk }, { "branchTargetsOk", branchesOk },
             { "maxStack", new[] { ta.MoveNext.Body.MaxStackSize, tb.MoveNext.Body.MaxStackSize } } };
         if (firstDiff != null) o["firstDiff"] = firstDiff;
         return Emit(ok ? 0 : 2, o);
@@ -1510,6 +1699,51 @@ static class Program {
             && Whole(t.CloseMenuMethod, close, "System.Void", new string[0], new[] { "UnityEngine.GameObject", "ToggleGameObject" }, MethodAttributes.Assembly)
             && t.CloseMenuMethod.Body.ExceptionHandlers.Count == 0
             && t.RootField.IsPrivate && !t.RootField.IsStatic && t.RootField.FieldType.FullName == "UnityEngine.CanvasGroup";
+    }
+
+    // 투명화 고양이 밖 레이어(D-059·D-060): 호출 블록과 더한 메서드 셋이 기대 형태 그대로인지(패치 코드와 따로 적어 둔 표, 멤버는 전체 이름까지).
+    // 블록 다음 명령(원래 다음)으로 바로 가는 분기가 없어야 한다 — 루트 블록의 분기를 포함해 모든 경로가 호출을 지난다(끌 때 레이어 알파가 1로 돌아온다).
+    static bool ScreenSequencesOk(Target t) {
+        const string screenType = Target.ScreenTypeName, mpType = Target.MultiplayerTypeName, aimType = Target.AimerTypeName;
+        const string isSet = "call System.Boolean UnityEngine.Object::op_Implicit(UnityEngine.Object)";
+        const string go = "callvirt UnityEngine.GameObject UnityEngine.Component::get_gameObject()";
+        const string mp = "ldsfld " + mpType + " " + mpType + "::Instance", mpRoot = "ldfld UnityEngine.Transform " + mpType + "::Root";
+        const string aimer = "ldsfld " + aimType + " " + aimType + "::Instance";
+        const string callLayer = "call System.Void " + screenType + "::" + Target.LayerMethodName + "(UnityEngine.GameObject,System.Single)";
+        var smooth = new[] { "ldloc.0", "call System.Void " + screenType + "::" + Target.ScreenMethodName + "(System.Single)" };
+        var screen = new[] {
+            "ldsfld " + screenType + " " + screenType + "::Instance", isSet, "brfalse +7",
+            "ldsfld " + screenType + " " + screenType + "::Instance", go, "ldarg.0", callLayer,
+            mp, isSet, "brfalse +19",
+            mp, mpRoot, isSet, "brfalse +19",
+            mp, mpRoot, go, "ldarg.0", callLayer,
+            "ldarg.0", "ldc.r4 0", "bne.un +23",
+            "call System.Void " + aimType + "::" + Target.EndAimName + "()",
+            "ret" };
+        var layer = new[] {
+            "ldarg.0", "callvirt !!0 UnityEngine.GameObject::GetComponent<UnityEngine.CanvasGroup>()", "stloc.0",
+            "ldloc.0", isSet, "brtrue +12",
+            "ldarg.0", "callvirt !!0 UnityEngine.GameObject::AddComponent<UnityEngine.CanvasGroup>()", "stloc.0",
+            "ldloc.0", isSet, "brfalse +20",
+            "ldloc.0", "ldarg.1", "ldc.r4 0", "ceq", "ldc.i4.0", "ceq", "conv.r4",
+            "callvirt System.Void UnityEngine.CanvasGroup::set_alpha(System.Single)",
+            "ret" };
+        var endAim = new[] {
+            aimer, isSet, "brfalse +11",
+            aimer, "ldfld System.Boolean " + aimType + "::IsAiming", "brfalse +11",
+            aimer, "callvirt System.Void " + aimType + "::EndAim()",
+            aimer, "ldc.i4.0", "stfld System.Boolean " + aimType + "::IsThrowing",
+            "ret" };
+        var body = t.Smooth.Body.Instructions;
+        int at = t.ScreenSmoothAt;
+        if (at + Target.ScreenSmoothInsert >= body.Count) return false;
+        var next = body[at + Target.ScreenSmoothInsert];
+        return Exactly(t.Smooth.Body, at, smooth) && !Targeted(t.Smooth.Body, next)
+            && Whole(t.ScreenMethod, screen, "System.Void", new[] { "System.Single" }, new string[0], MethodAttributes.Assembly)
+            && Whole(t.LayerMethod, layer, "System.Void", new[] { "UnityEngine.GameObject", "System.Single" }, new[] { "UnityEngine.CanvasGroup" }, MethodAttributes.Assembly)
+            && Whole(t.EndAimMethod, endAim, "System.Void", new string[0], new string[0], MethodAttributes.Assembly)
+            && new[] { t.ScreenMethod, t.LayerMethod, t.EndAimMethod }.All(m => m.Body.ExceptionHandlers.Count == 0)
+            && t.LayerMethod.Body.InitLocals;
     }
 
     static bool IsState(FieldReference f, Target t) {

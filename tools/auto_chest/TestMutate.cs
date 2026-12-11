@@ -1,4 +1,4 @@
-// 패처 구조 검증용 변형 사본 생성기(D-028, D-033 3단계, D-046, D-047). test-copy.ps1이 작업 폴더에서만 빌드·실행한다. 게임 어셈블리를 로드·실행하지 않는다.
+// 패처 구조 검증용 변형 사본 생성기(D-028, D-033 3단계, D-046, D-047, D-059, D-060). test-copy.ps1이 작업 폴더에서만 빌드·실행한다. 게임 어셈블리를 로드·실행하지 않는다.
 // 사용: TestMutate <in> <out> <변형>. 변형은 아래 switch 참고. 산출물은 패처가 거부해야 하는 어셈블리다.
 // strip-set-alpha는 게임 참조 어셈블리(UnityEngine.UIModule.dll) 사본을, strip-readalltext는 mscorlib.dll 사본을 받는다.
 using System;
@@ -186,6 +186,77 @@ static class TestMutate {
                 var exists = body.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "Exists");
                 var close = body.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "CatTalkCloseMenu");
                 exists.Next.Operand = close.Next;
+                break;
+            }
+            // ---- 투명화 화면 효과 레이어(D-059, 세트 6) ----
+            case "no-screen-type": m.GetTypes().Single(t => t.FullName == "BongoCat.Emotes.ScreenEffects").Name = "Renamed"; break;   // 원본: 레이어 타입 없음 → 거부
+            case "screen-awake-shape": {   // 원본: Awake가 Instance를 걸지 않음(레이어를 찾을 수 없는 구조, 게임 업데이트 가정) → 거부
+                var st = Method(m, "BongoCat.Emotes.ScreenEffects", "Awake").Body.Instructions.Single(i => i.OpCode == OpCodes.Stsfld);
+                st.OpCode = OpCodes.Pop; st.Operand = null;   // ldarg.0; pop — 스택은 맞고 Instance는 걸리지 않는다
+                break;
+            }
+            case "partial-screen-call": {   // v6: 호출 블록(ldloc.0; call CatTalkScreen)만 없음, 메서드는 남음 → 모두 거부
+                var body = Method(m, "TranslucentOnHover", "SetTranslucentSmooth").Body;
+                var call = body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "CatTalkScreen");
+                var first = call.Previous;
+                var after = call.Next;
+                foreach (var i in body.Instructions) if (i.Operand == first) i.Operand = after;
+                var il = body.GetILProcessor();
+                il.Remove(call); il.Remove(first);
+                break;
+            }
+            case "wrong-screen-alpha": {   // v6: 레이어 알파가 반대(투명화 중 1, 평소 0) → verify만 거부
+                var body = Method(m, "BongoCat.Emotes.ScreenEffects", "CatTalkLayer").Body.Instructions;
+                body.Single(i => i.OpCode == OpCodes.Ldc_I4_0 && i.Previous.OpCode == OpCodes.Ceq && i.Next.OpCode == OpCodes.Ceq).OpCode = OpCodes.Ldc_I4_1;
+                break;
+            }
+            // ---- 투명화 로비 고양이 컨테이너·조준 해제(D-060, 세트 6) ----
+            case "no-multiplayer-root": m.GetTypes().Single(t => t.FullName == "BongoCat.Multiplayer.SteamMultiplayer").Fields.Single(f => f.Name == "Root").Name = "Renamed"; break;   // 원본: 컨테이너 필드 없음 → 거부
+            case "root-reparent-shape": {   // 원본: 입장 고양이를 컨테이너 아래로 옮기지 않음(게임 업데이트 가정 — 컨테이너가 고양이를 덮지 못한다) → 거부
+                var body = Method(m, MemberType, "Start").Body;
+                var setParent = body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "SetParent");
+                setParent.OpCode = OpCodes.Pop; setParent.Operand = null;
+                body.GetILProcessor().InsertAfter(setParent, Instruction.Create(OpCodes.Pop));   // transform, Root 둘을 버린다
+                break;
+            }
+            case "no-aimer-type": m.GetTypes().Single(t => t.FullName == "BongoCat.Emotes.SnowballAimer").Name = "Renamed"; break;   // 원본: 조준 타입 없음 → 거부
+            case "aimer-cancel-shape": {   // 원본: 게임 조준 취소가 IsThrowing을 끄지 않음(취소 경로가 바뀐 업데이트 가정 — 따라 할 경로가 없다) → 거부
+                var body = Method(m, "BongoCat.Emotes.SnowballAimer", "Update").Body.Instructions;
+                body.Single(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "IsThrowing").Previous.OpCode = OpCodes.Ldc_I4_1;
+                break;
+            }
+            case "partial-screen-aim": {   // v6: 조준 해제 메서드만 없음(호출 자리는 nop) — 1.2.1-beta.1 세트 6처럼 메서드 셋이 다 있지 않은 상태 → 모두 거부
+                var aimer = m.GetTypes().Single(t => t.FullName == "BongoCat.Emotes.SnowballAimer");
+                var call = Method(m, "BongoCat.Emotes.ScreenEffects", "CatTalkScreen").Body.Instructions
+                    .Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "CatTalkEndAim");
+                call.OpCode = OpCodes.Nop; call.Operand = null;
+                aimer.Methods.Remove(aimer.Methods.Single(x => x.Name == "CatTalkEndAim"));
+                break;
+            }
+            case "screen-no-root": {   // v6: 컨테이너를 건너뜀(Instance 확인 결과를 늘 false로) → inspect는 v6, verify만 거부
+                var body = Method(m, "BongoCat.Emotes.ScreenEffects", "CatTalkScreen").Body;
+                var load = body.Instructions.First(i => i.OpCode == OpCodes.Ldsfld && ((FieldReference)i.Operand).DeclaringType.Name == "SteamMultiplayer");
+                var implicitCall = load.Next;
+                implicitCall.OpCode = OpCodes.Pop; implicitCall.Operand = null;
+                body.GetILProcessor().InsertAfter(implicitCall, Instruction.Create(OpCodes.Ldc_I4_0));
+                break;
+            }
+            case "screen-no-aim": {   // v6: 조준 해제 호출만 빠짐(메서드는 남음) → inspect는 v6, verify만 거부
+                var call = Method(m, "BongoCat.Emotes.ScreenEffects", "CatTalkScreen").Body.Instructions
+                    .Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "CatTalkEndAim");
+                call.OpCode = OpCodes.Nop; call.Operand = null;
+                break;
+            }
+            case "wrong-end-aim": {   // v6: 조준을 끝내며 IsThrowing을 켬(게임 취소 경로와 다름) → verify만 거부
+                Method(m, "BongoCat.Emotes.SnowballAimer", "CatTalkEndAim").Body.Instructions
+                    .Single(i => i.OpCode == OpCodes.Stfld).Previous.OpCode = OpCodes.Ldc_I4_1;
+                break;
+            }
+            case "screen-skip": {   // v6: 루트 블록의 '루트 그룹 없음'(로비 고양이) 분기가 화면 효과 호출을 건너뜀 → verify만 거부
+                var body = Method(m, "TranslucentOnHover", "SetTranslucentSmooth").Body.Instructions;
+                var call = body.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "CatTalkScreen");
+                var rootLoad = body.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "CatTalkRoot");
+                rootLoad.Next.Next.Operand = call.Next;   // ldfld CatTalkRoot; call op_Implicit; brfalse.s <화면 효과 블록> → <그 다음>
                 break;
             }
             case "no-hover-type": hover.Name = "Renamed"; break;
