@@ -16,6 +16,7 @@ import time
 from bongo_chat import avatars as avatars_module
 from bongo_chat.worker import run_worker
 from steam_invite import install as install_steam_invite
+from steam_p2p_chat import install as install_p2p_chat
 from steam_relationship import install as install_steam_block
 from steam_warns import install as install_steam_warns
 from worker_guard import watch_parent
@@ -106,5 +107,7 @@ def run_worker_with_default(commands, events, stop, read_only=False, render_avat
     # 친구 목록·캣톡 초대·입장(feat/lobby-invite 2인 실측 베타): 캣톡 RP 키·P2P 초대(친구만)·joinlobby 사전 점검. 다른 글루 위에 얹는다.
     # 읽기 전용 실행(CATTALK_READONLY)에서는 키도 P2P도 쓰지 않도록 끼우지 않는다
     if not read_only:
-        install_steam_invite(events, stop)
+        agent = install_steam_invite(events, stop)
+        # 같은 로비 P2P 채팅(사용자 결정 2026-12-28): 초대 글루의 P2P(세션 규칙·Steam 중계만) 위에 얹는다
+        install_p2p_chat(agent)
     run_worker(commands, events, stop, read_only, render_avatars)

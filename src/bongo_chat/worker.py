@@ -315,7 +315,8 @@ def run_worker(commands, events, stop, read_only=False, render_avatars=True):
                                 raise
                             status, logged_off = "failed", True   # logged off between the snapshot and this send
                             live.send_detail["reason"] = "logged_off"
-                        emit({"type": "result", "id": command["id"], "status": status, "detail": live.send_detail})
+                        if status is not None:   # None: a glue reports this command's result later itself (P2P chat ack wait)
+                            emit({"type": "result", "id": command["id"], "status": status, "detail": live.send_detail})
                     elif command.get("type") == "refresh":
                         live.profile_time = 0
                 if logged_off:

@@ -79,8 +79,8 @@ def logged(stage, **match):
 
 
 class Info:
-    def __init__(self, end_reason=0):
-        self.end_reason = end_reason
+    def __init__(self, end_reason=0, flags=si.CONN_RELAYED):   # 2026-12-28: ICE를 끄므로 연결은 늘 중계
+        self.end_reason, self.flags = end_reason, flags
 
 
 class FakeSteam:
@@ -145,6 +145,9 @@ class FakeSteam:
 
     def invite_net(self):
         return self.net_ok
+
+    def invite_ice(self):
+        return si.ICE_DISABLE
 
     def invite_send(self, uid, payload):
         self.sent.append((uid, payload))
@@ -1264,12 +1267,21 @@ def poll_until(sidecar, condition, seconds=3.0):
     return False
 
 
+BLOCK_OPS = []   # 사이드카가 보낸 앱 차단 목록 명령(같은 로비 P2P 채팅, 2026-12-28) — 초대 명령 검사와 따로 본다
+
+
 def take_command(sidecar, seconds):
-    """worker로 가는 명령 하나. 시간 안에 없으면 None(검사가 FAIL로 남는다 — 하네스가 예외로 멈추지 않게)."""
-    try:
-        return sidecar.commands.get(timeout=seconds)
-    except Exception:
-        return None
+    """worker로 가는 초대 명령 하나(앱 차단 목록 'blocks'는 BLOCK_OPS로 빼 둔다). 시간 안에 없으면 None(검사가 FAIL로 남는다 —
+    하네스가 예외로 멈추지 않게)."""
+    deadline = real_time.monotonic() + seconds
+    while True:
+        try:
+            command = sidecar.commands.get(timeout=max(0.01, deadline - real_time.monotonic()))
+        except Exception:
+            return None
+        if (command.get("invite") or {}).get("op") != "blocks":
+            return command
+        BLOCK_OPS.append(command)
 
 
 SIDE_LOGS = []
@@ -1339,6 +1351,40 @@ with tempfile.TemporaryDirectory() as tmp:
         check("server: 차단한 사람의 초대 → worker 'drop' 명령(응답 없이 버림)", (queued or {}).get("invite") == {"op": "drop", "nonce": "0a1b2c3f"},
               queued)
         sidecar.steam_hidden.discard(F2)
+        # 같은 로비 P2P 채팅(2026-12-28): 앱 차단 목록을 worker로 — 처음 한 번, 바뀔 때, 새 worker 때만(Steam 차단은 worker가 직접 본다)
+        take_command(sidecar, 0.2)   # 남은 blocks 명령을 BLOCK_OPS로 모은다
+        ops = [c.get("invite") for c in BLOCK_OPS]
+        check("server: 앱 차단 목록을 worker에 한 번 보낸다(계정·SteamID64 목록, Steam 차단 변화로는 다시 보내지 않음)",
+              ops == [{"op": "blocks", "account": ME, "ids": []}] and BLOCK_OPS[0]["id"].startswith(INVITE_ID), ops)
+        r = sidecar.request({"action": "block_user", "steam_id": F3, "blocked": True, "account": ME}, 64)
+        sidecar.poll()
+        take_command(sidecar, 0.3)
+        check("server: 앱 차단이 바뀌면 새 목록을 보낸다", r == {"ok": True} and BLOCK_OPS[-1]["invite"] == {"op": "blocks", "account": ME, "ids": [F3]},
+              (r, [c.get("invite") for c in BLOCK_OPS]))
+        count = len(BLOCK_OPS)
+        sidecar.poll()
+        take_command(sidecar, 0.2)
+        check("server: 목록이 그대로면 다시 보내지 않는다", len(BLOCK_OPS) == count, len(BLOCK_OPS))
+        sidecar.chat_blocks_sent = None   # spawn_worker가 비운다(새 worker는 목록을 모른다)
+        sidecar.poll()
+        take_command(sidecar, 0.3)
+        check("server: 새 worker에는 같은 목록을 다시 보낸다", len(BLOCK_OPS) == count + 1 and BLOCK_OPS[-1]["invite"]["ids"] == [F3],
+              [c.get("invite") for c in BLOCK_OPS[count:]])
+        sidecar.request({"action": "block_user", "steam_id": F3, "blocked": False, "account": ME}, 64)
+        saved_blocked, sidecar.service.blocked = sidecar.service.blocked, None   # 차단 목록을 못 읽은 회차
+        sidecar.chat_blocks_sent = None
+        sidecar.poll()
+        take_command(sidecar, 0.2)
+        check("server: 앱 차단 목록을 못 읽었으면 보내지 않는다(worker는 그동안 같은 로비 P2P를 받지 않는다)", len(BLOCK_OPS) == count + 1,
+              len(BLOCK_OPS))
+        sidecar.service.blocked = saved_blocked
+        chat_marks_before = len(SIDE_LOGS)
+        sidecar.chat_result({"id": "x", "status": "accepted", "detail": {"reason": "steam_false", "own_60s": 6, "via": "p2p",
+                                                                          "p2p_peers": 2, "p2p_sent": 2, "p2p_acks": 1, "ack_ms": 140}})
+        marks = [f for s, f in SIDE_LOGS[chat_marks_before:] if s == "chat_result"]
+        check("server: chat_result에 P2P 경로·수(via·p2p_peers·p2p_sent·p2p_acks·ack_ms)를 남긴다",
+              marks and {k: marks[-1].get(k) for k in ("via", "p2p_peers", "p2p_sent", "p2p_acks", "ack_ms")}
+              == {"via": "p2p", "p2p_peers": 2, "p2p_sent": 2, "p2p_acks": 1, "ack_ms": 140}, marks)
     finally:
         sidecar.close()
 
