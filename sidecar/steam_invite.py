@@ -37,6 +37,11 @@ upstream steam.py/worker.py는 수정하지 않는다. steam_warns·steam_relati
   - 세션을 수락한 사실 자체는 Steam 계층에서 보낸 쪽에 드러나는 것으로 본다(조사 예측 — 사용자 결정으로 측정은 생략, 2026-12-03).
     그래서 내가 Steam에서 숨은 동안(숨김·오프라인·봉고캣 '비공개')에는 세션을 수락하지 않는다 — 숨김 가드(steam_root 위 설명).
     프로필 '게임 세부 정보' 비공개는 흔적이 없어 막지 못한다.
+- 같은 로비 P2P 채팅(사용자 결정 2026-12-28, steam_p2p_chat): 이 글루의 P2P 위에 얹는다(chat 고리 — 끼우지 않으면 None).
+  - 캣톡 키 셋째 칸 KEY_CHAT = 'P2P 채팅을 받는 캣톡'. 옛 읽는 쪽(classify)은 둘째 칸까지만 보므로 그대로 ON으로 읽는다.
+  - 같은 로비 멤버(차단 아님)의 세션 요청은 친구가 아니어도, 숨김 가드 없이 받는다 — 로비에서 이미 서로 보인다. 초대는 여전히
+    친구끼리만(on_invite).
+  - P2P는 Steam 중계만 쓴다(ICE 끔, 프로세스 전역 — 초대 연결도). IP 주소를 상대와 나누지 않는다. 끄지 못하면 P2P를 쓰지 않는다.
 - 입장은 steam://joinlobby/<앱>/<로비>/<친구>로 한다. 이 URL은 Electron main이 연다(사이드카 알림 open_join).
   - worker는 열기 전에 RequestLobbyData로 로비를 다시 확인한다(사용자 명세 2026-12-07 — 일반·늦은 참가 모두). 없거나 닫힘·
     정원 참·강퇴면 열지 않고 join_failed를 올린다(렌더러 안내, 원래 로비 유지). PRECHECK_WAIT 안에 응답이 없어도 열지 않는다
@@ -63,6 +68,7 @@ from diag import alias, mark
 
 APP_ID = 3419430
 KEY = "cattalk"            # 내 리치 프레즌스의 캣톡 키. Steam 화면에는 보이지 않는다
+KEY_CHAT = "c1"            # 키 셋째 칸: 같은 로비 P2P 채팅을 받는다(2026-12-28). 옛 classify는 둘째 칸까지만 본다
 HEARTBEAT = 10             # 사용자 결정(2026-12-02): 키를 고치는 간격(초)
 STALE = 30                 # 사용자 결정: 마지막으로 고친 서버 시각에서 이만큼 지나면 OFF
 INVITE_TTL = 30            # 사용자 명세(2026-12-07, 전에는 10): 초대 응답 대기(만료) 시간(초, Steam 서버 시각)
@@ -77,6 +83,10 @@ RELATIONSHIP_FRIEND = 3
 PERSONA_OFFLINE = 0        # k_EPersonaStateOffline. 친구 목록은 이것이 아닌 친구다(게임의 AnyOnline과 같은 기준)
 PERSONA_INVISIBLE = 7      # k_EPersonaStateInvisible. Steam API는 내게도 알려 주지 않는다(숨김 가드 참고)
 RESULT_OK = 1              # k_EResultOK(보내기 접수. 도착 알림은 없어 ack로 확인한다)
+ICE_ENABLE = 104           # k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable — 상대와 나눌 ICE 후보(IP 주소) 종류
+ICE_DISABLE = 0            # ..._ICE_Enable_Disable: ICE를 하지 않고 IP 주소를 상대와 나누지 않는다 → Steam 중계(SDR)만(2026-12-28 결정)
+CONFIG_GLOBAL, CONFIG_INT32, CONFIG_OK = 1, 1, (1, 2)   # 설정 범위 Global, 자료형 Int32, GetConfigValue OK·OKInherited
+CONN_RELAYED = 16          # k_nSteamNetworkConnectionInfoFlags_Relayed — 연결이 중계(SDR·TURN)를 거친다
 FRIEND_SCAN = 2.0          # 친구 목록을 다시 읽는 간격(초)
 RESET_MIN = 1.0            # 지워진 키를 다시 쓰는 최소 간격(초)
 PRECHECK_WAIT = 1.5        # 입장 전 확인(RequestLobbyData) 응답을 기다리는 상한(초). 넘기면 입장하지 않는다(사용자 결정 2026-12-07)
@@ -105,6 +115,7 @@ NET_EXPORTS = (
     "ISteamNetworkingMessages_AcceptSessionWithUser", "ISteamNetworkingMessages_GetSessionConnectionInfo",
     "ISteamNetworkingMessages_CloseSessionWithUser",   # 닫지 못하면 몰래 확인을 막을 수 없으니 초대 기능을 끈다
     "SteamNetworkingMessage_t_Release",
+    "ISteamNetworkingUtils_SetGlobalConfigValueInt32",   # 중계만(ICE 끔)으로 두지 못하면 P2P를 쓰지 않는다(2026-12-28)
 )
 
 
@@ -165,6 +176,11 @@ def classify(value, srv):
         age = srv - int(parts[1])
         return ("on" if age <= STALE else "stale"), age
     return "stale", None   # 모르는 형식은 살아 있는 캣톡으로 보지 않는다
+
+
+def key_chat(value):
+    """캣톡 키 셋째 칸 이후에 KEY_CHAT이 있는가 = 같은 로비 P2P 채팅을 받는 캣톡(2026-12-28). 살아 있는지는 classify가 본다."""
+    return bool(value) and KEY_CHAT in value.split("|")[2:]
 
 
 def parse_message(raw):
@@ -278,6 +294,7 @@ class InviteAgent:
         self.sent_at = float("-inf")
         self.failures = {}
         self.guard_error = None      # 숨김 가드가 내부 설정 파일을 마지막으로 읽을 때의 실패 코드(바뀔 때만 기록)
+        self.chat = None             # 같은 로비 P2P 채팅(steam_p2p_chat.LobbyChat, 2026-12-28). 끼우지 않으면 None
 
     # ── 기록 ──
     def srv(self):
@@ -306,6 +323,8 @@ class InviteAgent:
     # ── Steam 세션 ──
     def attach(self, steam):
         self.steam, self.net = steam, None
+        if self.chat is not None:
+            self.chat.attach()   # 세션은 Steam 인스턴스마다 새로 연다
 
     def reset(self, account):
         if self.account:
@@ -315,6 +334,8 @@ class InviteAgent:
         self.precheck = self.join_watch = self.guard_error = None
         self.sent, self.scan_at = None, float("-inf")
         self.rp_present, self.rp_last_set, self.rp_why = None, float("-inf"), "initial"
+        if self.chat is not None:
+            self.chat.reset()
 
     def release(self, steam):
         """Steam.close 직전. 앱·게임 종료로 끝나는 세션이면 내 키를 지운다. 연결이 흔들려 다시 초기화하는 중이면 두어서
@@ -345,10 +366,15 @@ class InviteAgent:
             self.reset(account)
         now, srv = time.monotonic(), steam.invite_srv()
         lobby = state.get("lobby") if state.get("lobby_verified") else ""
+        if self.net is None:   # 키보다 먼저: 키 셋째 칸(KEY_CHAT)은 P2P가 준비됐을 때만 쓴다
+            try:
+                self.net = steam.invite_net()
+            except Exception as exc:
+                self.fail("net", exc)
+                self.net = False
+            # ice = 지금 프로세스 전역 ICE 설정(0 = 끔, Steam 중계만). 읽지 못하면 None
+            self.log("net", ready=self.net, ice=steam.invite_ice() if self.net else None)
         self.heartbeat(steam, int(account), srv, now)
-        if self.net is None:
-            self.net = steam.invite_net()
-            self.log("net", ready=self.net)
         if self.net:
             try:
                 self.receive(steam, srv, now)
@@ -359,6 +385,11 @@ class InviteAgent:
             self.cancel_left(steam, state.get("lobby") or "", now)
             self.sweep_sessions(steam, now)
             self.watch_connections(steam)
+        if self.chat is not None:
+            try:
+                self.chat.tick(steam, state, srv, now)
+            except Exception as exc:
+                self.fail("chat_tick", exc)   # 같은 로비 P2P 채팅 쪽 오류가 초대·친구 목록을 멈추지 않게
         self.step_precheck(steam, int(account), now)
         self.step_join(lobby, now)
         self.step_guests(state, lobby, now)
@@ -388,7 +419,8 @@ class InviteAgent:
 
     def write_key(self, steam, srv, now):
         self.rp_last_set = now
-        return steam.invite_rp_set(KEY, f"v1|{srv}")
+        chat = self.chat is not None and self.net   # 같은 로비 P2P 채팅을 받을 수 있을 때만 알린다(2026-12-28)
+        return steam.invite_rp_set(KEY, f"v1|{srv}|{KEY_CHAT}" if chat else f"v1|{srv}")
 
     # ── 친구 목록(T3) ──
     def scan(self, steam, srv, now):
@@ -637,7 +669,12 @@ class InviteAgent:
     # 보여 준 초대의 세션은 초대가 끝난 뒤 SESSION_GRACE를 두고 닫는다 — 닫기는 보내던 메시지를 버리기 때문이다(GNS
     # CloseSessionWithUser는 linger 없이 닫음). 내가 초대한 상대와의 세션은 그 초대가 응답을 기다리는 동안 닫지 않는다.
     def keep(self, uid):
-        """이 사람과의 세션을 지금 닫지 않을 이유: 받은 초대가 남아 있다(보여 주기 전이면 결정을 기다림 — 차단·빠른 Esc로 버린 '유령'
+        """이 사람과의 세션을 지금 닫지 않을 이유: 초대(keep_invite), 또는 같은 로비 멤버라 P2P 채팅에 쓴다(2026-12-28 — 로비에서
+        이미 서로 보여 세션으로 드러날 것이 없다. 나가면 chat이 닫는다)."""
+        return self.keep_invite(uid) or (self.chat is not None and self.chat.keep(uid))
+
+    def keep_invite(self, uid):
+        """초대 쪽 이유: 받은 초대가 남아 있다(보여 주기 전이면 결정을 기다림 — 차단·빠른 Esc로 버린 '유령'
         초대도 그 만료까지 남겨, 닫히는 시각이 무시했을 때와 같게 한다), 또는 내 초대가 응답을 기다린다."""
         return (any(e["from"] == uid for e in self.incoming.values())
                 or any(e["to"] == uid and e["result"] is None for e in self.outgoing.values()))
@@ -677,11 +714,12 @@ class InviteAgent:
             if entry["result"] is not None:
                 continue
             state, info = steam.invite_connection(entry["to"])
-            key = (state, info.end_reason)
+            key = (state, info.end_reason, bool(info.flags & CONN_RELAYED))
             if key != entry["conn"]:
                 entry["conn"] = key
+                # relayed = Steam 중계를 거침(2026-12-28 — ICE를 껐으니 연결되면 늘 True여야 한다. 주소·중계 위치는 남기지 않는다)
                 self.log("out_conn", peer=alias(entry["to"]), nonce=nonce, state=CONN_STATES.get(state, state),
-                         end_reason=info.end_reason, reason=END_REASONS.get(info.end_reason, "-"))
+                         end_reason=info.end_reason, reason=END_REASONS.get(info.end_reason, "-"), relayed=key[2])
 
     # ── 명령(사이드카 → worker) ──
     def command(self, live, op):
@@ -703,6 +741,8 @@ class InviteAgent:
             return self.on_drop(steam, op.get("nonce"))
         if kind == "dismiss":
             return self.on_dismiss(steam, op.get("nonce"), now)
+        if kind == "blocks" and self.chat is not None:
+            return self.chat.set_blocks(op.get("account"), op.get("ids"))   # 앱 차단 목록(같은 로비 P2P 채팅, 2026-12-28)
         self.log("command_rejected", reason="bad_op")
         return "failed"
 
@@ -882,18 +922,22 @@ class InviteAgent:
             friend = steam.invite_relationship(uid) == RELATIONSHIP_FRIEND
             # 내 초대가 응답을 기다리는 상대의 세션은 정상 대화다(끝난 초대의 늦은 응답은 on_reply가 짝을 확인한 뒤 믿는다)
             awaiting = any(e["to"] == uid and e["result"] is None for e in self.outgoing.values())
+            # 같은 로비 P2P 채팅(사용자 결정 2026-12-28): 지금 내 로비 멤버이고 차단(앱·Steam)하지 않은 사람이면 친구가 아니어도 받는다.
+            # 로비에서 이미 서로 보이므로 숨김 가드도 보지 않는다. 초대는 여전히 친구만(on_invite)
+            member = bool(self.net) and self.chat is not None and self.chat.accepts(steam, uid)
             # 숨김 가드: 내가 숨은 동안에는 수락하지 않는다(닫지도 않는다). 내가 먼저 초대한 상대는 이미 나를 알아 예외다
             guard = None
-            if friend and self.net and not awaiting:
+            if friend and self.net and not awaiting and not member:
                 try:
                     guard = self.hidden(steam)
                 except Exception as exc:   # 판정하지 못하면 숨김이 아닌 것으로 본다(사용자 결정: 못 읽으면 수락)
                     self.fail("guard", exc)
-            accepted = steam.invite_accept(uid) if friend and self.net and not guard else False
-            # 그 밖에는 그 사람의 초대가 화면에 보일 때까지 믿지 않는다
-            if accepted and not awaiting:
-                self.sessions[uid] = time.monotonic()
-            self.log("session_request", peer=alias(uid), friend=friend, accepted=accepted, guard=guard or "-")
+            accepted = steam.invite_accept(uid) if self.net and (member or (friend and not guard)) else False
+            if accepted and member:
+                self.chat.opened(uid)   # 같은 로비 세션: 멤버인 동안 두고, 나가면 chat이 닫는다
+            elif accepted and not awaiting:
+                self.sessions[uid] = time.monotonic()   # 그 밖에는 그 사람의 초대가 화면에 보일 때까지 믿지 않는다
+            self.log("session_request", peer=alias(uid), friend=friend, accepted=accepted, guard=guard or "-", member=member)
         elif kind == 1252:   # SteamNetworkingMessagesSessionFailed_t
             info = C.cast(data, C.POINTER(ConnInfo)).contents
             self.log("session_failed", peer=alias(steam.invite_identity(C.addressof(info.remote))),
@@ -922,6 +966,8 @@ class InviteAgent:
             value = C.cast(data, C.POINTER(RpUpdate)).contents
             if value.friend in self.friends:
                 self.log("cb_rp_update", friend=alias(value.friend))
+            elif self.chat is not None:
+                self.chat.rp_updated(value.friend)   # 친구 아닌 로비 멤버: RequestFriendRichPresence의 응답(2026-12-28)
 
     # ── 사이드카로 ──
     def publish(self, now):
@@ -1040,11 +1086,26 @@ def install(events, stop):
             if any(not self._has(name) for name in NET_EXPORTS):
                 return False
             self._msgs = self._fn("SteamNetworkingMessages_SteamAPI_v002", C.c_void_p)()
-            utils = self._fn("SteamNetworkingUtils_SteamAPI_v004", C.c_void_p)()
+            self._utils = utils = self._fn("SteamNetworkingUtils_SteamAPI_v004", C.c_void_p)()
             if not self._msgs or not utils:
+                return False
+            # Steam 중계만(사용자 결정 2026-12-28): 세션을 만들기 전에 ICE를 끈다 — IP 주소를 상대와 나누지 않는다(GNS
+            # steamnetworkingtypes.h: ICE_Enable_Disable). 이 프로세스 전역이라 초대 연결도 중계만 쓴다. 끄지 못하면 P2P를 쓰지 않는다
+            if not self._fn("ISteamNetworkingUtils_SetGlobalConfigValueInt32", C.c_bool, C.c_void_p, C.c_int, C.c_int32)(
+                    utils, ICE_ENABLE, ICE_DISABLE):
                 return False
             self._fn("ISteamNetworkingUtils_InitRelayNetworkAccess", None, C.c_void_p)(utils)
             return True
+
+        def invite_ice(self):
+            """지금 프로세스 전역 ICE 설정값(진단 — 0이면 끔). 읽지 못하면 None."""
+            if not getattr(self, "_utils", None) or not self._has("ISteamNetworkingUtils_GetConfigValue"):
+                return None
+            kind, value, size = C.c_int(CONFIG_INT32), C.c_int32(), C.c_size_t(C.sizeof(C.c_int32))
+            result = self._fn("ISteamNetworkingUtils_GetConfigValue", C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_ssize_t,
+                              C.POINTER(C.c_int), C.c_void_p, C.POINTER(C.c_size_t))(
+                self._utils, ICE_ENABLE, CONFIG_GLOBAL, 0, C.byref(kind), C.byref(value), C.byref(size))
+            return int(value.value) if result in CONFIG_OK and kind.value == CONFIG_INT32 else None
 
         def _identity(self, uid):
             identity = Identity()
@@ -1055,18 +1116,19 @@ def install(events, stop):
             return int(self._fn("SteamNetworkingIdentity_GetSteamID64", C.c_uint64, C.POINTER(Identity))(
                 C.cast(address, C.POINTER(Identity))))
 
-        def invite_send(self, uid, payload):
+        # channel: 초대는 CHANNEL, 같은 로비 P2P 채팅은 steam_p2p_chat.CHAT_CHANNEL(2026-12-28 — 옛 캣톡은 그 채널을 읽지 않는다)
+        def invite_send(self, uid, payload, channel=CHANNEL):
             raw = json.dumps(payload, separators=(",", ":")).encode()
             buffer = C.create_string_buffer(raw, len(raw))
             return int(self._fn("ISteamNetworkingMessages_SendMessageToUser", C.c_int, C.c_void_p, C.POINTER(Identity),
                                 C.c_void_p, C.c_uint32, C.c_int, C.c_int)(
-                self._msgs, C.byref(self._identity(uid)), buffer, len(raw), SEND_FLAGS, CHANNEL))
+                self._msgs, C.byref(self._identity(uid)), buffer, len(raw), SEND_FLAGS, channel))
 
-        def invite_receive(self):
+        def invite_receive(self, channel=CHANNEL):
             received = []
             messages = (C.POINTER(NetMessage) * 32)()
             count = self._fn("ISteamNetworkingMessages_ReceiveMessagesOnChannel", C.c_int, C.c_void_p, C.c_int,
-                             C.POINTER(C.POINTER(NetMessage)), C.c_int)(self._msgs, CHANNEL, messages, 32)
+                             C.POINTER(C.POINTER(NetMessage)), C.c_int)(self._msgs, channel, messages, 32)
             release = self._fn("SteamNetworkingMessage_t_Release", None, C.POINTER(NetMessage))
             for i in range(max(0, count)):
                 message = messages[i].contents

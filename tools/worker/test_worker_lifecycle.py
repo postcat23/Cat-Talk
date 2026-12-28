@@ -258,6 +258,20 @@ def worker_loop_tests():
         sent = r.wait(lambda e: e.get("type") == "result" and e.get("id") == "s2")
         check("1h2 다시 로그온한 뒤 보내기 → accepted, 결과에 진단 사유 sent·own_60s(2026-12-28)",
               bool(sent) and sent["status"] == "accepted" and sent.get("detail") == {"own_60s": 0, "reason": "sent"}, sent)
+        # 같은 로비 P2P 채팅(2026-12-28): 글루가 결과를 미루면(send → None) worker는 결과 이벤트를 내지 않는다 — 글루가 나중에 낸다
+        original = W.LiveConnection.send
+        W.LiveConnection.send = lambda self, command: None if command.get("id") == "s3" else original(self, command)
+        try:
+            context = {key: again[key] for key in ("account", "lobby", "generation")}
+            r.commands.put({"type": "send", "id": "s3", "text": "later", "queued": time.monotonic(), "context": context})
+            time.sleep(1.1)   # 진짜 send의 1초 간격 검사(s2 뒤)를 넘긴다
+            r.commands.put({"type": "send", "id": "s4", "text": "next", "queued": time.monotonic(), "context": context})
+            after = r.wait(lambda e: e.get("type") == "result" and e.get("id") == "s4")
+            check("1h3 send가 None(결과를 글루가 나중에 냄)이면 결과 이벤트를 내지 않고, 다음 보내기는 그대로(2026-12-28)",
+                  bool(after) and after["status"] == "accepted"
+                  and not any(e.get("type") == "result" and e.get("id") == "s3" for e in r.seen), after)
+        finally:
+            W.LiveConnection.send = original
     check("1i stop → 루프가 끝나고 Steam을 한 번 닫음", r.end() and w.closes == 1, w.closes)
 
     w = World()

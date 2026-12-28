@@ -211,6 +211,7 @@ class Sidecar:
         self.pl_seen_at = {}
         # 친구 목록·캣톡 초대(feat/lobby-invite 2인 실측 베타): worker 글루(steam_invite)가 보낸 상태와 main으로 보낼 입장 열기 알림
         self.invite = InviteView()
+        self.chat_blocks_sent = None   # worker에 마지막으로 보낸 (계정, 앱 차단 목록) — 같은 로비 P2P 채팅(2026-12-28). 새 worker면 비운다
         self.closed = False
         self.last_prune = time.monotonic()
         self.context = mp.get_context("spawn")
@@ -240,6 +241,7 @@ class Sidecar:
         # 남은 명령은 새 worker가 연결 context 불일치로 failed 처리한다(업스트림이 같은 프로세스에서 재시도할 때와 같다).
         # render_avatars=True: 디코딩은 worker가 검증된 채팅 준비를 publish한 뒤에 시작한다.
         self.stop = self.context.Event()
+        self.chat_blocks_sent = None   # 새 worker는 앱 차단 목록을 모른다 — 다시 보낸다(update_chat_blocks)
         self.worker = self.context.Process(target=run_worker_with_default,
             args=(self.commands, self.events, self.stop, self.read_only, True), daemon=True)
         self.worker.start()
@@ -435,6 +437,23 @@ class Sidecar:
         blocked = self.service.blocked
         return None if blocked is None else set(blocked) | self.steam_hidden
 
+    def update_chat_blocks(self):
+        """같은 로비 P2P 채팅(사용자 결정 2026-12-28 — 차단한 사람의 P2P는 받지 않는다): worker에 지금 계정의 앱 차단 목록을 보낸다.
+        Steam 차단은 worker가 직접 본다. 바뀔 때와 worker를 새로 띄운 뒤에만 보낸다. 목록을 아직 못 읽었으면 보내지 않는다 —
+        worker는 목록이 올 때까지 같은 로비 P2P를 아무에게서도 받지 않는다. 큐가 차면 다음 poll에 다시 보낸다."""
+        service = self.service
+        account = service.state.get("account", "")
+        if self.closed or not account or service.blocked is None or service.block_account != account:
+            return
+        ids = sorted(uid for uid in service.blocked if isinstance(uid, str) and STEAM_ID64_TEXT.fullmatch(uid))
+        if (account, ids) == self.chat_blocks_sent:
+            return
+        try:
+            self.commands.put_nowait(self.invite.command({"op": "blocks", "account": account, "ids": ids}))
+        except queue.Full:
+            return
+        self.chat_blocks_sent = (account, ids)
+
     def invite_ops(self, ops):
         """받은 초대 결정(shown·drop — 보안 수정 2026-12-03)을 worker 명령으로 보낸다. 보내지 못한 결정은 다음 기회에 다시 정한다."""
         for index, op in enumerate(ops):
@@ -492,10 +511,14 @@ class Sidecar:
         reason = worker가 멈춘 곳(sent·steam_false[Steam이 보내기를 거절]·interval[직전 시도 1초 안]·stale[큐 2초 초과]·
         unverified·send_disabled·identity_changed·context_changed·left_lobby·account_changed·game_gone·exception·logged_off),
         own_60s = 최근 1분 동안 Steam이 되돌려 준 내 계정의 로비 채팅 수(게임이 보낸 탭 신호 포함 — Steam의 계정당 전송 한도를
-        같이 쓴다), since_ok = 이 worker가 마지막으로 보낸 뒤 지난 초, gap·age = interval·stale일 때의 초, seconds = 요청부터 결과까지."""
+        같이 쓴다), since_ok = 이 worker가 마지막으로 보낸 뒤 지난 초, gap·age = interval·stale일 때의 초, seconds = 요청부터 결과까지.
+        같은 로비 P2P 채팅(2026-12-28): via = 전해진 길(lobby·p2p·none), p2p_peers = P2P 채팅을 받는 같은 로비 캣톡 사용자 수,
+        p2p_sent = 그중 보내기가 접수된 수, p2p_acks·ack_ms = 로비 채팅이 못 나가 받음을 기다린 글의 받음 수·첫 받음까지 ms."""
         detail = event.get("detail") if isinstance(event.get("detail"), dict) else {}
-        numbers = {key: detail[key] for key in ("own_60s", "since_ok", "gap", "age")
+        numbers = {key: detail[key] for key in ("own_60s", "since_ok", "gap", "age", "p2p_peers", "p2p_sent", "p2p_acks", "ack_ms")
                    if type(detail.get(key)) in (int, float)}
+        if "via" in detail:
+            numbers["via"] = diag_code(detail.get("via"))
         pending = next((p for p in self.service.pending if p["id"] == event.get("id")), None)
         mark("chat_result", status=diag_code(event.get("status")), reason=diag_code(detail.get("reason")), **numbers,
              seconds=round(self.service.clock() - pending["started"], 3) if pending else None)
@@ -569,6 +592,7 @@ class Sidecar:
                     self.retire_worker()
             self.update_warns()
             self.update_playlist()
+            self.update_chat_blocks()
             if time.monotonic()-self.last_prune > 60:
                 self.service.write(self.store.prune)
                 self.last_prune = time.monotonic()
