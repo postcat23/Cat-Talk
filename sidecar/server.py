@@ -125,6 +125,13 @@ def steam_trade_uri(service, steam_id, context):
     return f"steam://openurl/https://steamcommunity.com/tradeoffer/new/?partner={int(steam_id) - STEAM_ID64_BASE}"
 
 
+def diag_code(value):
+    """진단 표식에 싣는 코드 값: 40자 이하 ASCII 영숫자·밑줄만 그대로, 아니면 '?'(worker가 보낸 값도 다시 거른다)."""
+    if isinstance(value, str) and value and len(value) <= 40 and value.isascii() and value.replace("_", "").isalnum():
+        return value
+    return "?"
+
+
 # 참여자 닉네임 덮어쓰기(D-032): 업스트림 범용 KV(settings)를 계정 네임스페이스 키로 쓴다(upstream 무수정).
 # 값은 {steam_id: name} JSON이고 재실행·로비 이동 뒤에도 남는다. 이름은 앞뒤 공백 제거 후 15자(코드 포인트) 이하.
 NICKNAME_MAX = 15
@@ -480,6 +487,27 @@ class Sidecar:
         for cid in [cid for cid, (_, sent, _) in self.warn_ops.items() if now - sent > 30]:
             del self.warn_ops[cid]   # 결과가 오지 않은 쓰기(worker 교체 등)는 30초 뒤 잊는다
 
+    def chat_result(self, event):
+        """채팅 전송 결과 진단(2026-12-28 '전송 실패' 조사): 결과·사유 코드와 숫자만 남긴다 — 본문·계정·로비는 남기지 않는다.
+        reason = worker가 멈춘 곳(sent·steam_false[Steam이 보내기를 거절]·interval[직전 시도 1초 안]·stale[큐 2초 초과]·
+        unverified·send_disabled·identity_changed·context_changed·left_lobby·account_changed·game_gone·exception·logged_off),
+        own_60s = 최근 1분 동안 Steam이 되돌려 준 내 계정의 로비 채팅 수(게임이 보낸 탭 신호 포함 — Steam의 계정당 전송 한도를
+        같이 쓴다), since_ok = 이 worker가 마지막으로 보낸 뒤 지난 초, gap·age = interval·stale일 때의 초, seconds = 요청부터 결과까지."""
+        detail = event.get("detail") if isinstance(event.get("detail"), dict) else {}
+        numbers = {key: detail[key] for key in ("own_60s", "since_ok", "gap", "age")
+                   if type(detail.get(key)) in (int, float)}
+        pending = next((p for p in self.service.pending if p["id"] == event.get("id")), None)
+        mark("chat_result", status=diag_code(event.get("status")), reason=diag_code(detail.get("reason")), **numbers,
+             seconds=round(self.service.clock() - pending["started"], 3) if pending else None)
+
+    def mark_refused(self, args, code):
+        """채팅 보내기·다시 보내기가 worker에 닿기 전에 거절된 사유(2026-12-28 진단). 그 행이 '전송 실패'가 되는 건
+        storage_failed_before_send뿐이고, 나머지는 입력창에 글이 되돌아오며 안내 문구가 뜬다. ready = 보낼 수 있는 연결
+        상태였는지(service.can_send), same = 요청의 연결이 지금 연결과 같은지."""
+        if isinstance(args, dict) and args.get("action") in ("send", "resend"):
+            mark("chat_refused", action=args["action"], reason=diag_code(code), ready=self.service.can_send(),
+                 same=args.get("context") == self.service.context())
+
     def replace_queues(self):
         for pipe in (self.commands, self.events):
             pipe.cancel_join_thread()
@@ -533,6 +561,7 @@ class Sidecar:
                         status = event.get("status")   # 초대·참가·응답 명령 결과(자세한 기록은 worker.log invite_*)
                         mark("invite_result", status=status if isinstance(status, str) and status.isascii() and len(status) <= 40 else "?")
                     else:
+                        self.chat_result(event)   # 먼저 남긴다 — 실패하면 service.result가 pending에서 빼 걸린 시간을 못 잰다
                         self.service.result(event["id"], event["status"])
                 elif event.get("type") == "steam_released":
                     # worker 교체 요청: 게임이 꺼졌는데 그 프로세스가 Steam에 Bongo Cat으로 잡혀 있다(1.0.9부터 그때만 온다).
@@ -749,12 +778,15 @@ class Sidecar:
             return self.dispatch(args)
         except (sqlite3.Error, OSError):
             self.service.storage_error = True
+            self.mark_refused(args, "storage_failed")
             return {"error": "storage_failed"}
         except (ValueError, TypeError, KeyError, queue.Full) as exc:
             # 네이티브 예외 메시지·경로를 렌더러로 흘리지 않는다.
             code = str(exc)
             if code not in ALLOWED_ERRORS:
                 code = "request_failed"
+            if not isinstance(exc, queue.Full):   # 큐가 가득 찬 보내기는 chat_result{reason:queue_full}로 이미 남겼다
+                self.mark_refused(args, code)
             return {"error": code}
 
     def dispatch(self, args):
@@ -853,6 +885,7 @@ class Sidecar:
             try:
                 self.commands.put_nowait(command)
             except queue.Full:
+                mark("chat_result", status="failed", reason="queue_full", action=args["action"])
                 self.service.result(command["id"], "failed")
                 raise
             return {"id": command["id"]}
@@ -873,6 +906,7 @@ class Sidecar:
             try:
                 self.commands.put_nowait(command)
             except queue.Full:
+                mark("chat_result", status="failed", reason="queue_full", action=args["action"])
                 self.service.result(command["id"], "failed")
                 raise
             return {"id": command["id"]}

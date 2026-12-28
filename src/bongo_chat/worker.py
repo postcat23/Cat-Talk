@@ -25,6 +25,7 @@ STEAM_LOGON_POLL = 1.0   # 1.0.9 (user spec): while logged off, check logon ever
 RETRY_DELAY = 3.0        # in-process retry after any other failure (the upstream interval)
 RETIRE_WAIT = 10.0       # after asking to be replaced, wait this long for the sidecar's stop, then end anyway
 RETIRE = {"type": "steam_released"}   # 'replace this process': it holds Steam's Bongo Cat registration and the game is gone
+OWN_CHAT_WINDOW = 60.0   # send-failure diagnostics: count this account's own lobby chat that came back in the last minute
 
 
 def steam_client():
@@ -60,7 +61,7 @@ def reject_commands(commands, emit):
         except queue.Empty:
             return
         if command.get("type") == "send":
-            emit({"type": "result", "id": command["id"], "status": "failed"})
+            emit({"type": "result", "id": command["id"], "status": "failed", "detail": {"reason": "logged_off"}})
 
 
 def await_logon(live, steam, client, commands, emit, stop):
@@ -104,6 +105,8 @@ class LiveConnection:
         self.profiles = {}
         self.profile_time = 0
         self.last_send = 0
+        self.last_accepted = None   # monotonic time of this process's last accepted chat send (diagnostics only)
+        self.send_detail = {}       # how the last chat send ended (diagnostics only: a fixed reason code and numbers)
 
     def destination(self):
         """Steam-verified destination: a candidate the game announced, confirmed by Steam membership + lobby data.
@@ -179,28 +182,61 @@ class LiveConnection:
         self.state = state
         return state, members, changed
 
+    def own_recent(self, now):
+        """How many of this account's own lobby chat messages came back from Steam in the last minute, from any process:
+        the game's tap counts and chat too. Steam limits one account's lobby chat sends across all of them (diagnostics)."""
+        return sum(1 for seen in getattr(self.steam, "own_chat", ()) if now - seen <= OWN_CHAT_WINDOW)
+
     def send(self, command):
-        if self.read_only or time.monotonic()-self.last_send < 1.0:
+        """'accepted', 'failed' or 'unknown'. Cat Talk 2026-12-28: why it ended so is left in send_detail for the result
+        event (the send-failure log): one fixed reason code and numbers only, never text, accounts or lobbies."""
+        now = time.monotonic()
+        gap, age = now - self.last_send, now - command.get("queued", 0)
+        self.send_detail = detail = {"own_60s": self.own_recent(now)}
+
+        def failed(reason, **numbers):
+            detail.update(reason=reason, **numbers)
             return "failed"
-        if time.monotonic()-command.get("queued", 0) > 2.0:
-            return "failed"
+
+        if self.read_only:
+            return failed("read_only")
+        if gap < 1.0:
+            return failed("interval", gap=round(gap, 3))
+        if age > 2.0:
+            return failed("stale", age=round(age, 3))
         account, lobby, members, valid, verified = self.destination()
         identity = (self.game.pid, self.game.created, account, lobby, valid)
         current = {"account": account, "lobby": lobby, "generation": self.generation}
-        if (not verified or not self.state.get("send_enabled") or identity != self.identity
-                or command.get("context") != current):
-            return "failed"
+        if not verified:
+            return failed("unverified")
+        if not self.state.get("send_enabled"):
+            return failed("send_disabled")
+        if identity != self.identity:
+            return failed("identity_changed")
+        if command.get("context") != current:
+            return failed("context_changed")
         # Bind the original destination. A game move after this check is not atomic.
-        if (not self.locator.still(current["account"], current["lobby"]) or self.steam.account() != current["account"]
-                or not self.game.alive()):
-            return "failed"
+        if not self.locator.still(current["account"], current["lobby"]):
+            return failed("left_lobby")
+        if self.steam.account() != current["account"]:
+            return failed("account_changed")
+        if not self.game.alive():
+            return failed("game_gone")
         if self.compatibility:
             self.compatibility.check()
         self.last_send = time.monotonic()
+        if self.last_accepted is not None:
+            detail["since_ok"] = round(self.last_send - self.last_accepted, 1)
         try:
-            return "accepted" if self.steam.send(current["lobby"], command["text"]) else "failed"
+            sent = self.steam.send(current["lobby"], command["text"])
         except Exception:
+            detail["reason"] = "exception"
             return "unknown"  # Never retry this command.
+        if not sent:
+            return failed("steam_false")   # SendLobbyChatMsg returned false (measured 2026-12-28: at once, and no echo)
+        self.last_accepted = self.last_send
+        detail["reason"] = "sent"
+        return "accepted"
 
 
 def run_worker(commands, events, stop, read_only=False, render_avatars=True):
@@ -271,13 +307,15 @@ def run_worker(commands, events, stop, read_only=False, render_avatars=True):
                     except queue.Empty:
                         break
                     if command.get("type") == "send":
+                        live.send_detail = {}   # glue-handled commands (cattalk, invite) leave it empty
                         try:
                             status = live.send(command)
                         except RuntimeError as exc:
                             if str(exc) != "steam_unavailable":
                                 raise
                             status, logged_off = "failed", True   # logged off between the snapshot and this send
-                        emit({"type": "result", "id": command["id"], "status": status})
+                            live.send_detail["reason"] = "logged_off"
+                        emit({"type": "result", "id": command["id"], "status": status, "detail": live.send_detail})
                     elif command.get("type") == "refresh":
                         live.profile_time = 0
                 if logged_off:
