@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
 ### Added
 
 - `diag` — 진단 로그에 채팅 전송 결과 기록(결과·실패 사유 코드, 걸린 시간, 최근 1분 동안 내 계정이 보낸 로비 메시지 수 — 게임이 보낸 것 포함, 보내기 전에 거절된 사유. 대화 본문·Steam ID·로비 ID 없음)
