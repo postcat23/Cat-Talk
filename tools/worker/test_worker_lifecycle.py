@@ -241,6 +241,7 @@ def worker_loop_tests():
     r.commands.put({"type": "send", "id": "s1", "text": "hi", "context": {}, "queued": time.monotonic()})
     result = r.wait(lambda e: e.get("type") == "result" and e.get("id") == "s1")
     check("1c 로그오프 중 보내기 → failed", bool(result) and result["status"] == "failed", result)
+    check("1c2 그 결과에 진단 사유 logged_off(2026-12-28)", (result or {}).get("detail") == {"reason": "logged_off"}, result)
     check("1d 로그오프 지속: 교체 요청 0", r.released() == 0)
     check("1e 로그오프 지속: Steam 초기화 1·FeatureProbe 1·Steam 닫기 0(같은 프로세스·세션)",
           (w.starts, w.verifies, w.closes) == (1, 1, 0), (w.starts, w.verifies, w.closes))
@@ -251,6 +252,12 @@ def worker_loop_tests():
     check("1g 다시 로그온 → 같은 세션으로 ready(재초기화 없음)", again is not None and (w.starts, w.verifies, w.closes) == (1, 1, 0),
           (w.starts, w.verifies, w.closes))
     check("1h 재연결은 새 generation", bool(first and again) and again["generation"] != first["generation"])
+    if again:
+        r.commands.put({"type": "send", "id": "s2", "text": "hi", "queued": time.monotonic(),
+                        "context": {key: again[key] for key in ("account", "lobby", "generation")}})
+        sent = r.wait(lambda e: e.get("type") == "result" and e.get("id") == "s2")
+        check("1h2 다시 로그온한 뒤 보내기 → accepted, 결과에 진단 사유 sent·own_60s(2026-12-28)",
+              bool(sent) and sent["status"] == "accepted" and sent.get("detail") == {"own_60s": 0, "reason": "sent"}, sent)
     check("1i stop → 루프가 끝나고 Steam을 한 번 닫음", r.end() and w.closes == 1, w.closes)
 
     w = World()

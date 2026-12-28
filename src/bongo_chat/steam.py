@@ -1,4 +1,5 @@
 """Allow-listed x64 Steam ABI. Only explicit send() can transmit text."""
+from collections import deque
 import ctypes as C
 from contextlib import contextmanager
 import os
@@ -25,6 +26,7 @@ REQUIRED_EXPORTS = (
     "ISteamInventory_LoadItemDefinitions", "ISteamInventory_GetItemDefinitionProperty",
 )
 LOBBY_CALLBACKS = (505, 506, 507)   # LobbyDataUpdate_t, LobbyChatUpdate_t, LobbyChatMsg_t: first field is the lobby id
+OWN_CHAT_KEEP = 256   # own lobby chat return times kept for the send-failure log (its one-minute count tops out here)
 
 
 @contextmanager
@@ -73,6 +75,7 @@ class Steam:
             raise RuntimeError("steam_api_unsupported")
         self.rejected = 0
         self.observed = {}   # lobby id -> monotonic time last seen in a lobby callback (lobby.py 'callback' source)
+        self.own_chat = deque(maxlen=OWN_CHAT_KEEP)   # monotonic times this account's own lobby chat came back (diagnostics)
 
     def bind(self, name, result, *arguments):
         fn = getattr(self.dll, "SteamAPI_"+name)
@@ -192,10 +195,15 @@ class Steam:
                     self.observed[str(C.cast(callback.data, C.POINTER(C.c_uint64)).contents.value)] = time.monotonic()
                     if len(self.observed) > 64:
                         self.observed = dict(sorted(self.observed.items(), key=lambda item: -item[1])[:32])
-                if not accept or callback.kind != 507 or callback.size != C.sizeof(ChatHeader) or not callback.data:
+                if callback.kind != 507 or callback.size != C.sizeof(ChatHeader) or not callback.data:
                     continue
                 header = C.cast(callback.data, C.POINTER(ChatHeader)).contents
-                if str(header.lobby) != context.get("lobby") or str(header.sender) not in members or header.entry_type != 1:
+                if header.entry_type == 1 and str(header.sender) == context.get("account"):
+                    # Cat Talk send-failure diagnostics (2026-12-28): when this account's own lobby chat came back, from
+                    # any process (the game's tap counts too). Steam limits how fast one account may send. Times only.
+                    self.own_chat.append(time.monotonic())
+                if (not accept or str(header.lobby) != context.get("lobby") or str(header.sender) not in members
+                        or header.entry_type != 1):
                     continue
                 buffer, sender, entry_type = C.create_string_buffer(MAX_PACKET), C.c_uint64(), C.c_int()
                 length = self.read_entry(self.matchmaking, header.lobby, header.chat_id, C.byref(sender), buffer, len(buffer), C.byref(entry_type))

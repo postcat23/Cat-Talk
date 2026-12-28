@@ -182,7 +182,7 @@
 | `state` | `service.update` | `account,lobby,generation,connected,lobby_verified,send_enabled,members[],profiles{},name,notice,game_build,build_fingerprint` |
 | `message` | `service.receive` → 알림 | `id,context{account,lobby,generation},sender,text,received` |
 | `reaction` | `service.receive_reaction` | `id,sender,kind('meow'/'emote'),avatar,text,image,observed,context` |
-| `result` | `service.result` | `id,status('accepted'/'failed'/'unknown')` |
+| `result` | `service.result`, 채팅이면 사이드카 진단 `chat_result` | `id,status('accepted'/'failed'/'unknown')`, `detail`(진단 전용, 2026-12-28 — 채팅 보내기만 채우고 경고·초대 명령은 빈 값): `reason`(worker가 멈춘 곳: `sent`·`steam_false`(SendLobbyChatMsg가 false)·`interval`(직전 시도 1초 안)·`stale`(큐에서 2초 초과)·`read_only`·`unverified`·`send_disabled`·`identity_changed`·`context_changed`·`left_lobby`·`account_changed`·`game_gone`·`exception`(→ unknown)·`logged_off`), `own_60s`(최근 60초 동안 Steam이 되돌려 준 내 계정의 로비 채팅 수 — 게임의 탭 신호 등 다른 프로세스가 보낸 것 포함, Steam의 계정당 송신 한도를 함께 쓴다), `since_ok`(이 worker가 마지막으로 보낸 뒤 초), `gap`·`age`(interval·stale의 초). 본문·계정·로비는 싣지 않는다 |
 | `default_avatar` | 사이드카 보관(LRU 밖) → `view.default_avatar_id` | `avatar`(PNG data URI) — Cat-Talk 글루(`sidecar/default_avatar.py`)가 보낸다 |
 | `steam_ignored` | 사이드카 보관 → 게임 고양이 숨김 목록(§9, D-040) | `account`, `ids`(Steam '모든 대화 차단' 전체 SteamID64 정렬, 열거 실패면 `null`) — Cat-Talk 글루(`sidecar/steam_relationship.py`)가 Steam 세션의 첫 열거와 목록이 바뀔 때 보낸다 |
 | `steam_released` | 사이드카가 그 worker를 끝내고 새 worker를 띄운다(아래) | 없음 — 교체 요청. worker(`bongo_chat/worker.py`, 1.0.9)가 Steam을 초기화한 적이 있는 프로세스에서 게임이 꺼졌을 때만 Steam을 닫은 뒤 보낸다 |
