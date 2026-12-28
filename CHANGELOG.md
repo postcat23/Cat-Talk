@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/ko/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `auto-chest` — 투명화 중 이모트 화면 효과(로켓 폭발·눈덩이 자국 등)와 다른 참여자가 들어올 때 고양이 자리의 구름 효과가 보이던 문제 수정, 눈덩이 조준 중이었으면 조준을 끝냄(눈덩이는 줄지 않음). 투명화를 켜면 다른 참여자 고양이도 페이드 없이 바로 사라짐(패치 세트 6, 이전 세트 설치본은 재적용 필요)
+
 ## [1.2.0] - 2026-12-08
 
 ### Added

@@ -5,7 +5,8 @@
 // 사전 점검은 패치 결과의 Cat Talk 연결 호환성 지문(업스트림 FeatureProbe)이 원본과 같은지도 본다(D-033 3단계 사고 재발 방지).
 // 차단 멤버 고양이 숨김(D-033 3단계): 같은 패치(세트 3 이상)가 게임 폴더의 CatTalkHidden.ids를 0.5초마다 읽는다. 이 모듈은 사이드카가 알린
 // (앱 차단 ∪ Steam 차단) 목록을 그 파일에 통째로 쓴다(현재 세트 설치 상태에서만). 앱을 꺼도 파일은 남는다(결정 B).
-// 투명화 중 획득 팝업 숨김(D-046, 세트 4)·투명화 루트 후크(D-047, 세트 5): 투명화 플래그를 그대로 쓴다(이 모듈 변경은 기대 세트 값뿐).
+// 투명화 중 획득 팝업 숨김(D-046, 세트 4)·투명화 루트 후크(D-047, 세트 5)·투명화 고양이 밖 레이어·조준 해제(D-059·D-060, 세트 6): 투명화 플래그를 그대로 쓴다
+// (이 모듈 변경은 기대 세트 값뿐).
 // 원본 복원(D-038): 패치는 남았는데 패치를 쓰는 기능이 하나도 없으면(설정·플래그 꺼짐 + 숨김 목록 빔) 렌더러가 토스트로 제안하고,
 // [원본 복원]이 백업이 지금 DLL의 원본인지 확인한 뒤 되돌린다(재적용과 대칭: 게임이 켜져 있으면 카운트다운 → 종료 → 복원 → 재실행).
 // 게임 재시작·실행(드로어): 같은 게임 조작·카운트다운·진행 알림을 쓰고, 설치·복원과 겹치지 않는다. worker는 건드리지 않는다 —
@@ -28,10 +29,10 @@ const STEAM_RELEASE_MS = 15000;  // Steam이 앱을 '실행 중'에서 풀 때�
 const LAUNCH_MS = 60000;
 const STABLE_MS = 20000;         // 기동 후 이 시간 살아 있어야 성공
 // 앱이 기대하는 패처(AutoChestPatcher.cs의 CliVersion·PatchVersion). 다르거나 패처가 없으면 설치·재적용을 막는다(D-029).
-// 세트 3(D-033 3단계, 차단 멤버 고양이 숨김)·세트 4(D-046, 투명화 중 획득 팝업 숨김)·세트 5(D-047, 투명화 루트 후크)는 인자 규약을 바꾸지 않아 CLI는 2 그대로다.
-// 이전 세트(1~4) 설치본은 '재적용 필요'(outdated)가 된다.
+// 세트 3(D-033 3단계, 차단 멤버 고양이 숨김)·세트 4(D-046, 투명화 중 획득 팝업 숨김)·세트 5(D-047, 투명화 루트 후크)·세트 6(D-059·D-060, 투명화 고양이 밖 레이어·조준 해제)은
+// 인자 규약을 바꾸지 않아 CLI는 2 그대로다. 이전 세트(1~5) 설치본은 '재적용 필요'(outdated)가 된다.
 const PATCHER_CLI = 2;
-const PATCH_VERSION = 5;
+const PATCH_VERSION = 6;
 
 const run = (file, args) => new Promise((resolve) => {
   execFile(file, args, { windowsHide: true, maxBuffer: 1 << 20 }, (error, stdout) => resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout) }));
@@ -182,7 +183,7 @@ function createAutoChest({ dataDir, patcherExe, probeExe, featureContract, sys, 
     }
     if (r.json.state === 'clean') return { state: wanted ? 'needs_reapply' : 'not_installed' };
     if (!samePath(r.json.flag, flag)) return { state: 'needs_reapply', reason: 'flag_path_changed', game, patched: true };   // 게임 경로가 바뀜
-    if (r.json.upToDate === false) return { state: 'needs_reapply', reason: 'outdated', game, patched: true };   // 이전 패치 세트(v1~v4) → 재적용으로 v5(D-028, D-033, D-046, D-047)
+    if (r.json.upToDate === false) return { state: 'needs_reapply', reason: 'outdated', game, patched: true };   // 이전 패치 세트(v1~v5) → 재적용으로 v6(D-028, D-033, D-046, D-047, D-059, D-060)
     return { state: 'installed', game, patched: true };
   }
 
@@ -472,7 +473,7 @@ function createAutoChest({ dataDir, patcherExe, probeExe, featureContract, sys, 
     },
 
     // 켜기(feature = 'chest' | 'transparent'): 설치돼 있으면 그 기능 플래그만(즉시, 재실행 없음). 아니면 사전 점검 → 카운트다운 → 설치.
-    // 이전 패치 세트(v1~v4)도 여기서 재적용 대상이라 설치 흐름으로 v5가 된다.
+    // 이전 패치 세트(v1~v5)도 여기서 재적용 대상이라 설치 흐름으로 v6가 된다.
     async enable(feature = 'chest') {
       if (!known(feature)) return { ok: false, reason: 'unknown_feature' };
       if (busy || restarting) return { ok: false, reason: 'busy' };

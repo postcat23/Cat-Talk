@@ -255,7 +255,7 @@ Cat-Talk main 추가 코드: `steam_trade_failed`(교환 요청 URI 형식 재�
 - 게임 재시작·실행 실패 `reason`: `game_close_failed`(게임이 안 꺼짐 — 게임은 그대로), `steam_still_running`(15초 안에 Steam이 안 풀림 — 재시작이면 켜져 있던 게임을 한 번 다시 실행해 본다, 실행이면 실행하지 않는다), `game_start_failed`(60초 안에 게임 프로세스가 안 뜸).
 - 설치 순서: 구조 판정(패처 규약 포함) → 사전 점검(별도 파일에 패치·verify, 재적용이면 원본 백업 SHA도, Cat Talk 연결 호환성 지문이 원본과 같은지) → 카운트다운(켜기만) → 사이드카(worker) 종료 → 게임 종료 → Steam 해제 대기 → 백업(clean일 때만) → 패치·verify → 교체·재검증 → Steam 재실행 → 기동 확인 → 플래그 생성 → 사이드카 재시작. 사전 점검에 실패하면 worker·게임을 건드리지 않고 `failed`(`incompatible`·`preflight_failed`)로 끝난다. 교체 후 실패하면 백업으로 복원한다.
 - 설정 저장은 기존 `setting` 액션(`auto_open_chest`)을 그대로 쓴다. 렌더러가 결과가 `ok`일 때만 저장한다.
-- 패치 세트 버전(패처 `inspect`의 `patchVersion`, 앱 기대값 `PATCH_VERSION`): 1 = 상자 자동 오픈, 2 = + 투명화(D-028), 3 = + 차단 멤버 고양이 숨김(D-033 3단계), 4 = + 투명화 중 내 고양이 획득 팝업 숨김(D-046), 5 = + 투명화 루트 후크(D-047). 세트는 누적이고, 앱 기대값보다 낮은 설치본은 `needs_reapply`(`reason: outdated`)다 — 재적용 한 번(게임 재시작)으로 올라간다. 인자 규약(`cli`)은 2 그대로다.
+- 패치 세트 버전(패처 `inspect`의 `patchVersion`, 앱 기대값 `PATCH_VERSION`): 1 = 상자 자동 오픈, 2 = + 투명화(D-028), 3 = + 차단 멤버 고양이 숨김(D-033 3단계), 4 = + 투명화 중 내 고양이 획득 팝업 숨김(D-046), 5 = + 투명화 루트 후크(D-047), 6 = + 투명화 고양이 밖 레이어(화면 효과 레이어 D-059, 로비 고양이 컨테이너·눈덩이 조준 해제 D-060). 세트는 누적이고, 앱 기대값보다 낮은 설치본은 `needs_reapply`(`reason: outdated`)다 — 재적용 한 번(게임 재시작)으로 올라간다. 인자 규약(`cli`)은 2 그대로다.
 
 ### 투명화 중 획득 팝업 숨김 (D-046, 패치 세트 4)
 
@@ -273,6 +273,28 @@ Cat-Talk main 추가 코드: `steam_trade_failed`(교환 요청 URI 형식 재�
 - **그대로 두는 것**: 도넛·말풍선 게이트와 호버 두 곳(커서 거리·Enter 입력으로 보이지 않는 UI가 열리는 것을 막는다), 획득 팝업 게이트(투명화 중 받은 아이템의 큐 적체 방지). 클릭 통과는 종전 레이어 경로다(런타임에 `CanvasGroup.blocksRaycasts`·`interactable` setter가 스트리핑돼 없다).
 - **범위 밖**: `MainCat` 밖의 창(이벤트 달력 등 메뉴에서 직접 여는 창).
 - **연결 호환성 지문**: `TranslucentOnHover`·`EmoteDonut`·`ToggleGameObject`는 지문 범위 밖이다(업스트림 `FeatureProbe` 대상 메서드 실측). 더하는 것은 `TranslucentOnHover` 인스턴스 필드 하나, `EmoteDonut` 정적 메서드 하나다.
+
+### 투명화 화면 효과 레이어 (D-059, 패치 세트 6)
+
+- **배경**: 게임 빌드 27118265(2026-12-07)부터 이모트가 화면에 남기는 효과 — 로켓(아이템 903, 폭죽) 폭발 `FrameAnimation`과 눈덩이(아이템 1850) 화면 착탄 자국 `Image` — 를 고양이 밖 최상위 레이어 `ScreenEffectsCanvas/ScreenEffects`(`BongoCat.Emotes.ScreenEffects.Instance`)에 만든다. 그전 빌드(27063069까지)는 각각 고양이 안(`EmoteSpawner`, `MainCat/EmoteDonut/SnowballAimer`)이라 루트 그룹을 따라 숨었다. 이 레이어는 로비 고양이 루트 그룹에도 내 고양이 루트 그룹(세트 5)에도 들지 않아 투명화 중에도 보였다. 레이어 오브젝트에는 다른 자식·클릭 판정(GraphicRaycaster)이 없다(씬 실측).
+- **게임 훅**:
+  - `ScreenEffects.CatTalkScreen(목표)`(더한 internal static 메서드): `Instance`가 있으면 레이어 오브젝트에 `ScreenEffects.CatTalkLayer(오브젝트, 목표)`(더한 메서드 — CanvasGroup이 없으면 처음 부를 때 붙이고, 알파 = 목표가 0이면 0, 아니면 1)를 부른다. 같은 메서드가 D-060의 컨테이너·조준 해제도 맡는다(아래 절).
+  - `SetTranslucentSmooth`(루트 블록 바로 다음, 그 블록의 분기도 이리로): `ScreenEffects.CatTalkScreen(목표)` — 내 고양이·로비 고양이 모든 경로가 지난다. 목표 0은 투명화 블록만 만든다(세트 5와 같은 판정, 구조 검사 `root_smooth_targets`).
+- **동작**: 투명화를 켜면(플래그 확인 0.5초 주기) 레이어 아래 효과 전부가 즉시 안 보인다 — 효과별 훅이 없어 게임이 이 레이어에 새 효과를 더해도 같이 숨는다. 효과는 그대로 재생·정리되고 보이지만 않는다(끄는 순간 남아 있던 효과가 다시 보인다). 투명화 끈 상태에서는 알파 1(그대로).
+- **연결 호환성 지문**: `ScreenEffects`는 지문 범위 밖이다. 새 외부 참조는 `GameObject.GetComponent<CanvasGroup>()`(세트 5의 `AddComponent<CanvasGroup>()`와 같은 런타임 CoreModule, 해석 검증 통과).
+- **범위 밖(실측)**: 배틀로얄 탈락 효과(`BattleRoyale.KillCat` → `OtherCats/OtherCats`)는 이 빌드에서 컴포넌트가 꺼져 있고 켜는 코드가 없어 나타나지 않는다(켜지더라도 D-060 컨테이너 아래라 함께 숨는다). 눈덩이 조준의 클릭 수집판(`MainCanvas/Aim`)은 알파 0 이미지라 보이지 않는다(투명화를 켜면 D-060이 조준을 끝내 꺼진다).
+
+### 투명화 로비 고양이 컨테이너·눈덩이 조준 해제 (D-060, 패치 세트 6에 합침)
+
+- **배경(입장 구름)**: 다른 참여자가 들어올 때 고양이 자리에 생기는 구름은 로비 고양이 프리팹의 `Cat_Multiplayer/Visuals/BobTransform/Popup`(`FrameAnimation`, 스프라이트 `Explosion_0~6`, 30fps 7프레임)이다. `Cat.Start`가 고양이 그림을 끄고 재생하며 인덱스 4(다섯 번째) 프레임에서 그림을 켠다. 재생이 끝나도 `Popup`은 꺼지지 않는다(마지막 프레임으로 남음, 고양이 그룹 안). `Popup`은 고양이 루트 그룹(`Cat_Multiplayer`의 CanvasGroup) 안이고 기본 UI 머티리얼이라 알파 0을 따른다. 그런데 게임은 입장 고양이를 `LobbyMemberInstance.Start`(→ `IsHidden` setter → `AnimatedSetActive.SetActive(true)`)에서 켜고, 그 고양이 컴포넌트의 `Start`(투명화 알파 0인 세트 2 블록, 구름 재생)는 그 뒤에 돈다. 그 사이에 한 번 그려지면 프리팹 그대로(알파 1, `Popup` 켜짐·첫 프레임 `Explosion_0`)가 보인다. 이것이 투명화를 벗어난 경로로 판단한다(정적 분석 + Unity 실행 순서 추정 — 실게임 확인 전).
+- **배경(퇴장)**: 이 빌드 게임 코드에는 퇴장 때 재생하는 효과가 없다. 나간 멤버의 고양이는 `LobbyMemberInstance.OnDestroy`가 바로 `Destroy`한다(배틀로얄 경로만 탈락 효과를 내는데 꺼져 있다). 씬·프리팹 전체의 `FrameAnimation`은 셋(입장 구름, 로켓 폭발, 배틀로얄 탈락)뿐이다.
+- **게임 훅**(D-059의 `CatTalkScreen` 안):
+  - 로비 고양이 컨테이너: `SteamMultiplayer.Instance.Root`(씬 `OtherCats/OtherCats`)에 `CatTalkLayer(Root 오브젝트, 목표)`. 게임은 `SteamMultiplayer.Awake`에서 `Instance`를 걸고, 입장 고양이를 `LobbyMemberInstance.Start`에서 켠 직후 같은 메서드 안에서 이 컨테이너 아래로 옮긴다(패처가 두 구조를 확인한다: `multiplayer_awake_shape`·`multiplayer_root_shape`). 투명화 중에는 컨테이너가 이미 알파 0이라 고양이가 켜지는 순간부터 가려진다 — 고양이별 훅 없음.
+  - 눈덩이 조준 해제: 목표가 0이면 `SnowballAimer.CatTalkEndAim()`(더한 internal static 메서드, `EndAim`이 private이라 그 타입 안): 조준 중(`IsAiming`)이면 게임 조준 취소(우클릭·Esc)와 같은 `EndAim(); IsThrowing = false;`. 패처가 게임 취소 경로가 이 모양인지 확인한다(`aimer_cancel_shape`).
+- **동작**: 투명화 중 다른 참여자의 입장·숨김 해제 등 전환 중에도 로비 고양이와 그 안의 효과가 보이지 않는다. 켤 때 로비 고양이는 내 고양이(세트 5 루트 그룹)처럼 즉시 사라진다(전에는 고양이 그룹이 0.25초에 걸쳐 흐려졌다). 끄면 컨테이너가 알파 1로 돌아오고 고양이마다 게임 그대로 0.25초에 걸쳐 나타난다. 슬롯 미리보기(`OtherCats/EmptyCats`)는 컨테이너 밖이라 그대로다. 조준 해제는 눈덩이를 소모하지 않는다(소모는 `Fire`에서만). 투명화 중에는 도넛이 막혀 조준을 새로 시작할 수 없다.
+- **더하는 것(세트 6 전체)**: `ScreenEffects` 정적 메서드 둘(`CatTalkScreen`·`CatTalkLayer`), `SnowballAimer` 정적 메서드 하나(`CatTalkEndAim`), `SetTranslucentSmooth` 호출 블록 하나(2명령). 게임 메서드 본문은 `SetTranslucentSmooth` 말고는 그대로다(읽기만: `SteamMultiplayer.Instance`·`Root`, `SnowballAimer.Instance`·`IsAiming`·`EndAim`·`IsThrowing`).
+- **연결 호환성 지문**: 패치 결과(원본에서 바로, v1·v2·v5에서 올려서)의 지문이 원본과 같다(업스트림 `FeatureProbe`, `test-copy.ps1` 18b·18c). 새 외부 참조는 없다(세트 5·D-059와 같은 CanvasGroup 참조).
+- **1.2.1-beta.1과의 관계**: beta.1의 세트 6은 `CatTalkScreen`만 있는 모양이라, 이 패처는 그 DLL을 `screen_partial`(호환 안 됨)로 거부한다. beta.1으로 게임 패치를 적용한 PC는 Steam '게임 파일 무결성 확인'으로 원본을 되돌린 뒤 재적용해야 한다(앱은 호환 안 됨 상태에서 원본 복원을 제안하지 않는다). 정식 배포된 세트는 5까지라 1.2.0 이하 사용자는 해당 없다.
 
 ### 차단 멤버 고양이 숨김 목록 (D-033 3단계·D-040)
 
