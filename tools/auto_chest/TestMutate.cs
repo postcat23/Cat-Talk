@@ -1,5 +1,5 @@
 // 패처 구조 검증용 변형 사본 생성기(D-028, D-033 3단계, D-046, D-047, D-059, D-060). test-copy.ps1이 작업 폴더에서만 빌드·실행한다. 게임 어셈블리를 로드·실행하지 않는다.
-// 사용: TestMutate <in> <out> <변형>. 변형은 아래 switch 참고. 산출물은 패처가 거부해야 하는 어셈블리다.
+// 사용: TestMutate <in> <out> <변형> [런타임 폴더]. 변형은 아래 switch 참고. 산출물은 패처가 거부해야 하는 어셈블리다.
 // strip-set-alpha는 게임 참조 어셈블리(UnityEngine.UIModule.dll) 사본을, strip-readalltext는 mscorlib.dll 사본을 받는다.
 using System;
 using System.Linq;
@@ -45,7 +45,16 @@ static class TestMutate {
     }
 
     static int Main(string[] a) {
-        var m = ModuleDefinition.ReadModule(a[0], new ReaderParameters { InMemory = true, ReadingMode = ReadingMode.Deferred });
+        // a[3](선택) = 참조를 해석할 게임 런타임 폴더. 게임 빌드 27626659부터 쓰기(Write)가 상수 필드 타입(Steamworks.NET)을 해석하므로,
+        // 작업 폴더의 사본을 고쳐 쓸 때는 런타임 사본을 알려 준다(패처 Read와 같은 방식: 그 폴더에서만 찾는다).
+        var parameters = new ReaderParameters { InMemory = true, ReadingMode = ReadingMode.Deferred };
+        if (a.Length > 3) {
+            var resolver = new DefaultAssemblyResolver();
+            foreach (var d in resolver.GetSearchDirectories()) resolver.RemoveSearchDirectory(d);
+            resolver.AddSearchDirectory(a[3]);
+            parameters.AssemblyResolver = resolver;
+        }
+        var m = ModuleDefinition.ReadModule(a[0], parameters);
         if (a[2] == "strip-set-alpha") {   // 참조 어셈블리(UnityEngine.UIModule) 사본에서 패치가 쓰는 API 하나를 뺀다(런타임 스트리핑 재현)
             var group = m.GetTypes().Single(t => t.FullName == "UnityEngine.CanvasGroup");
             group.Methods.Remove(group.Methods.Single(x => x.Name == "set_alpha"));
