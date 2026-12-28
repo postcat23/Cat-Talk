@@ -6,6 +6,8 @@
 # 결과는 PASS/FAIL 줄로 출력하고 FAIL이 있으면 종료 코드 1.
 # 이전 패치 세트는 그 시점 패처를 작업 폴더에 빌드해 만든다: v1(자동 오픈만) = $LegacyCommit, v2(+ 투명화) = $V2Commit,
 # v3(+ 차단 멤버 고양이 숨김) = $V3Commit, v5(+ 획득 팝업 숨김·루트 후크, 1.0.1~1.2.0 앱) = $V5Commit.
+# 게임 빌드 27626659부터 어셈블리를 다시 쓸 때 Steamworks.NET 상수 타입을 해석해야 한다. 그래서 이전 세트 패처에는 원본 사본을 런타임 사본(-Managed)과
+# 같은 폴더(orig-rt)에 두고 넘기고(이전 앱처럼 Managed 안의 DLL을 패치), 변형 도구에는 런타임 폴더를 인자로 준다.
 param([Parameter(Mandatory)][string]$Copy, [Parameter(Mandatory)][string]$Managed, [Parameter(Mandatory)][string]$Work,
   [string]$LegacyCommit = '3b89d14', [string]$V2Commit = '73f8de5', [string]$V3Commit = '69e21e9', [string]$V5Commit = 'd88b17c')
 $ErrorActionPreference = 'Continue'
@@ -15,7 +17,7 @@ if (!(Test-Path -LiteralPath $exe)) { throw 'Patcher missing: run tools/auto_che
 if ((Resolve-Path -LiteralPath $Copy).Path -match '\\BongoCat_Data\\Managed\\') { throw 'Use a copy outside the game folder' }
 if ((Resolve-Path -LiteralPath $Managed).Path -match '\\BongoCat_Data\\Managed') { throw 'Use a copy of Managed outside the game folder' }
 if (Test-Path -LiteralPath $Work) { Remove-Item -Recurse -Force -LiteralPath $Work }
-foreach ($d in 'orig','patched','bak','target','bad1','bad2','misc','legacy','legacy2','legacy3','legacy5','v1','v2','v2old','v3up','v3old','v4up','v5old','v6up','mut','stripped','stripped2') { New-Item -ItemType Directory -Force (Join-Path $Work $d) | Out-Null }
+foreach ($d in 'orig','patched','bak','target','bad1','bad2','misc','orig-rt','legacy','legacy2','legacy3','legacy5','v1','v2','v2old','v3up','v3old','v4up','v5old','v6up','mut','stripped','stripped2') { New-Item -ItemType Directory -Force (Join-Path $Work $d) | Out-Null }
 $orig = Join-Path $Work 'orig/Assembly-CSharp.dll'; Copy-Item -LiteralPath $Copy -Destination $orig
 $patched = Join-Path $Work 'patched/Assembly-CSharp.dll'; $target = Join-Path $Work 'target/Assembly-CSharp.dll'
 $flag = 'C:\CatTalkTest\CatTalkAutoChest.on'   # 리터럴로만 들어간다. 파일은 만들지 않는다.
@@ -76,6 +78,10 @@ $legacy5 = BuildAt $V5Commit 'legacy5' 'LegacyV5.exe'
 $mutate = Join-Path $Work 'mut/TestMutate.exe'
 & $compiler /nologo /target:exe /out:"$mutate" /reference:"$cecil" (Join-Path $PSScriptRoot 'TestMutate.cs') | Out-Null
 Copy-Item -LiteralPath $cecil -Destination (Join-Path $Work 'mut')
+# 이전 세트 패처(그 커밋 소스 그대로)는 입력 폴더에서만 참조를 해석한다 → 원본 사본을 런타임 사본과 같은 폴더에 둔다(내용은 $orig와 같다)
+$origRt = Join-Path $Work 'orig-rt/Assembly-CSharp.dll'
+Copy-Item (Join-Path $mg '*.dll') (Join-Path $Work 'orig-rt')
+Copy-Item -LiteralPath $orig -Destination $origRt -Force
 
 $i0 = Inspect $orig; $i4 = Inspect $patched
 Check '10a original version 0' ($i0.patchVersion -eq 0 -and $i0.upToDate -eq $false) ''
@@ -84,7 +90,7 @@ Check '10c flags and hidden list, same folder' ($i4.flag -eq $flag -and $i4.tran
 Check '10d original has no hidden list' ($null -eq $i0.hiddenFile) ''
 
 $v1 = Join-Path $Work 'v1/Assembly-CSharp.dll'; $v4a = Join-Path $Work 'v2/Assembly-CSharp.dll'
-& $legacy patch $orig $v1 $flag | Out-Null   # 이전 패처는 Managed 인자가 없는 3인자 CLI
+& $legacy patch $origRt $v1 $flag | Out-Null   # 이전 패처는 Managed 인자가 없는 3인자 CLI
 Check '11a legacy patcher made v1' ($LASTEXITCODE -eq 0) ''
 $iv1 = Inspect $v1
 Check '11b v1 reads patched, version 1, outdated' ($iv1.state -eq 'patched' -and $iv1.patchVersion -eq 1 -and $iv1.upToDate -eq $false) "$($iv1.flag)"
@@ -103,7 +109,7 @@ Run '11l backup of v1 -> refuse' 2 @('backup', $v1, (Join-Path $Work 'misc/bak1'
 
 # v2(상자 + 투명화) 설치본 → v6: 기존 설치가 '재적용 필요'로 보이고, 올린 결과가 원본에서 바로 만든 v6와 같아야 한다
 $v2old = Join-Path $Work 'v2old/Assembly-CSharp.dll'; $v4b = Join-Path $Work 'v3up/Assembly-CSharp.dll'
-& $legacy2 patch $orig $v2old $flag $mg | Out-Null
+& $legacy2 patch $origRt $v2old $flag $mg | Out-Null
 Check '17a v2 patcher made v2' ($LASTEXITCODE -eq 0) ''
 $iv2 = Inspect $v2old
 Check '17b v2 reads patched, version 2, outdated' ($iv2.state -eq 'patched' -and $iv2.patchVersion -eq 2 -and $iv2.upToDate -eq $false -and $null -eq $iv2.hiddenFile) "$($iv2.patchVersion)"
@@ -124,7 +130,7 @@ Run '17l backup of v2 -> refuse' 2 @('backup', $v2old, (Join-Path $Work 'misc/ba
 $v3old = Join-Path $Work 'v3old/Assembly-CSharp.dll'; $v4c = Join-Path $Work 'v4up/Assembly-CSharp.dll'
 # 게임 빌드 26754239부터 숨김 setter 모양이 바뀌어 v3 패처(69e21e9)는 그 빌드를 거부한다(member_setter_shape). 그 빌드에는 v3 설치본이
 # 생길 수 없으므로(게임 업데이트가 DLL을 원본으로 바꾸고, v3 패처는 새 빌드를 패치하지 않는다) 19번 묶음은 SKIP으로 표시하고 통과로 세지 않는다.
-$v3out = & $legacy3 patch $orig $v3old $flag $mg 2>$null; $v3code = $LASTEXITCODE
+$v3out = & $legacy3 patch $origRt $v3old $flag $mg 2>$null; $v3code = $LASTEXITCODE
 $v3skip = ($v3code -eq 2) -and ("$v3out" -match '"reason":"member_setter_shape"')
 if ($v3skip) { 'SKIP 19 v3 -> v6 upgrade (v3 patcher refuses this build: member_setter_shape)' } else {
 Check '19a v3 patcher made v3' ($v3code -eq 0) "$v3out"
@@ -147,7 +153,7 @@ Run '19l backup of v3 -> refuse' 2 @('backup', $v3old, (Join-Path $Work 'misc/ba
 # v5(+ 획득 팝업 게이트 + 루트 후크) 설치본 → v6(D-059·D-060): 1.0.1~1.2.0 사용자가 지나는 길. 고양이 밖 레이어(Smooth 2 + 메서드 셋 24·21·12)만 더하고,
 # 결과가 원본에서 바로 만든 v6와 같아야 한다. 1.2.0 이하 앱의 v5 패처는 v6를 자기 최신(v5)으로 읽는다(되돌린 앱에서도 '설치됨' 유지).
 $v5old = Join-Path $Work 'v5old/Assembly-CSharp.dll'; $v6up = Join-Path $Work 'v6up/Assembly-CSharp.dll'
-& $legacy5 patch $orig $v5old $flag $mg | Out-Null
+& $legacy5 patch $origRt $v5old $flag $mg | Out-Null
 Check '20a v5 patcher made v5' ($LASTEXITCODE -eq 0) ''
 $iv5 = Inspect $v5old
 Check '20b v5 reads patched, version 5, outdated' ($iv5.state -eq 'patched' -and $iv5.patchVersion -eq 5 -and $iv5.upToDate -eq $false -and $iv5.hiddenFile -eq 'C:\CatTalkTest\CatTalkHidden.ids') "$($iv5.patchVersion)"
@@ -169,7 +175,7 @@ Check '20m v5 patcher reads v6 as its latest (installed kept)' ($i56.patchVersio
 foreach ($m in 'no-hover-type','no-smooth','no-layer','no-update','no-overui','no-donut','no-speech','no-alpha','extra-anchor',
     'no-member-type','no-setter','no-member-start','no-toggle','no-spawn-update','no-autohide','getter-shape','setter-shape','no-popup','popup-shape','root-smooth-targets','no-toggle-setactive',
     'no-screen-type','screen-awake-shape','no-multiplayer-root','root-reparent-shape','no-aimer-type','aimer-cancel-shape') {
-  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $orig $bad $m
+  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $orig $bad $m $mg
   Run "12 clean, $m -> inspect refuse" 2 @('inspect', $bad)
   Run "12 clean, $m -> patch refuse" 2 @('patch', $bad, (Join-Path $Work "misc/$m.dll"), $flag, $mg)
   Check "12 clean, $m wrote nothing" (!(Test-Path (Join-Path $Work "misc/$m.dll"))) ''
@@ -177,7 +183,7 @@ foreach ($m in 'no-hover-type','no-smooth','no-layer','no-update','no-overui','n
 foreach ($m in 'partial-smooth','partial-layer','partial-start','partial-update','partial-overui','partial-filter','partial-donut','partial-speech','partial-field',
     'partial-hidden-start','partial-hidden-toggle','partial-hidden-update','partial-hidden-field','partial-hidden-method','setter-hook','partial-popup','partial-root-field','partial-root-close',
     'partial-screen-call','partial-screen-aim') {
-  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $patched $bad $m
+  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $patched $bad $m $mg
   Run "13 $m -> inspect refuse" 2 @('inspect', $bad)
   Run "13 $m -> verify refuse" 2 @('verify', $orig, $bad, $flag, $mg)
   Run "13 $m -> patch refuse" 2 @('patch', $bad, (Join-Path $Work "misc/$m.dll"), $flag, $mg)
@@ -187,7 +193,7 @@ foreach ($m in 'wrong-alpha','wrong-layer','wrong-poll','wrong-filter-layer','wr
     'wrong-hidden-path','wrong-hidden-poll','wrong-hidden-hide','wrong-hidden-unhide','wrong-hidden-delim','wrong-hidden-force',
     'wrong-hidden-visible','wrong-start-target','edit-setter-outside','wrong-popup-target','popup-skip-gate',
     'wrong-root-alpha','wrong-root-target','wrong-close-menu','root-skip','wrong-screen-alpha','screen-skip','screen-no-root','screen-no-aim','wrong-end-aim') {
-  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $patched $bad $m
+  $bad = Join-Path $Work "mut/$m.dll"; & $mutate $patched $bad $m $mg
   Run "14 $m -> inspect still reads v6" 0 @('inspect', $bad)
   Run "14 $m -> verify refuse" 2 @('verify', $orig, $bad, $flag, $mg)
 }
@@ -195,12 +201,12 @@ foreach ($m in 'wrong-alpha','wrong-layer','wrong-poll','wrong-filter-layer','wr
 # ---- 런타임 참조 해석(D-028 2a 실패 재발 방지): 스트리핑으로 빠진 API를 부르는 결과물은 거부 ----
 $stripped = Join-Path $Work 'stripped'
 Copy-Item (Join-Path $mg '*.dll') $stripped
-& $mutate (Join-Path $mg 'UnityEngine.UIModule.dll') (Join-Path $stripped 'UnityEngine.UIModule.dll') 'strip-set-alpha'
+& $mutate (Join-Path $mg 'UnityEngine.UIModule.dll') (Join-Path $stripped 'UnityEngine.UIModule.dll') 'strip-set-alpha' $mg
 Run '15a patch, runtime lacks CanvasGroup.set_alpha -> refuse' 2 @('patch', $orig, (Join-Path $Work 'misc/stripped.dll'), $flag, $stripped)
 Check '15b refusal reason = unresolved_reference' ($last -match 'unresolved_reference') $last
 Check '15c refused patch left no output' (!(Test-Path (Join-Path $Work 'misc/stripped.dll'))) ''
 Run '15d verify against stripped runtime -> refuse' 2 @('verify', $orig, $patched, $flag, $stripped)
-$bad = Join-Path $Work 'mut/call-stripped.dll'; & $mutate $patched $bad 'call-stripped'
+$bad = Join-Path $Work 'mut/call-stripped.dll'; & $mutate $patched $bad 'call-stripped' $mg
 Run '15e verify, calls set_blocksRaycasts -> refuse' 2 @('verify', $orig, $bad, $flag, $mg)
 Check '15f refusal reason = unresolved_reference' ($last -match 'unresolved_reference') $last
 Run '15g patch without runtime folder -> error' 1 @('patch', $orig, (Join-Path $Work 'misc/nomg.dll'), $flag, (Join-Path $Work 'misc'))
@@ -208,7 +214,7 @@ Check '15h no output without runtime folder' (!(Test-Path (Join-Path $Work 'misc
 # 숨김 훅만 쓰는 File.ReadAllText가 런타임 mscorlib에 없으면(스트리핑) 패치·verify 모두 거부한다
 $stripped2 = Join-Path $Work 'stripped2'
 Copy-Item (Join-Path $mg '*.dll') $stripped2
-& $mutate (Join-Path $mg 'mscorlib.dll') (Join-Path $stripped2 'mscorlib.dll') 'strip-readalltext'
+& $mutate (Join-Path $mg 'mscorlib.dll') (Join-Path $stripped2 'mscorlib.dll') 'strip-readalltext' $mg
 Check '15i stripped mscorlib written' ((Sha (Join-Path $stripped2 'mscorlib.dll')) -ne (Sha (Join-Path $mg 'mscorlib.dll'))) ''
 Run '15j patch, runtime lacks File.ReadAllText -> refuse' 2 @('patch', $orig, (Join-Path $Work 'misc/stripped2.dll'), $flag, $stripped2)
 Check '15k refusal reason = unresolved_reference' ($last -match 'unresolved_reference') $last

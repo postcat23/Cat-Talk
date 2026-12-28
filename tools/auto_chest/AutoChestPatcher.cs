@@ -734,8 +734,12 @@ static class Program {
     }
 
     // 게임 런타임 어셈블리로 모든 타입·멤버 참조가 해석되는지. 스트리핑으로 빠진 API를 부르면 게임에서 MissingMethodException이 난다.
-    static void ReferencesResolve(string dll, string managedDir) {
+    static void NeedRuntime(string managedDir) {
         if (!File.Exists(Path.Combine(managedDir, "mscorlib.dll")) || !File.Exists(Path.Combine(managedDir, "UnityEngine.CoreModule.dll"))) throw new ArgumentException("managed_dir");
+    }
+
+    static void ReferencesResolve(string dll, string managedDir) {
+        NeedRuntime(managedDir);
         var m = Read(dll, managedDir);
         foreach (var t in m.GetTypeReferences()) {
             TypeDefinition r = null;
@@ -798,7 +802,11 @@ static class Program {
     static int Patch(string input, string output, string flag, string managedDir) {
         if (!Path.IsPathRooted(flag) || Path.GetFileName(flag) != Target.FlagName) throw new ArgumentException("flag_path");
         if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("in_place");
-        var module = Read(input);
+        // 참조는 게임 Managed에서 해석한다. 쓰기(Write)가 상수 필드의 타입을 해석하므로, 입력이 Managed 밖(재적용 때의 원본 백업,
+        // 사전 점검)이면 입력 폴더로는 다른 게임 어셈블리를 찾지 못한다(27626659 실측: com.rlabrecque.steamworks.net 해석 실패).
+        // 런타임 폴더가 아니면 읽기 전에 멈춘다(쓰다가 해석에 실패하지 않게 — 예전과 같은 managed_dir 오류).
+        NeedRuntime(managedDir);
+        var module = Read(input, managedDir);
         var t = Target.Find(module);
         int version = Version(t);
         if (version == PatchVersion) return Emit(3, new Dictionary<string, object> { { "ok", true }, { "state", "patched" }, { "patchVersion", version }, { "skipped", true } });
@@ -822,13 +830,17 @@ static class Program {
         // 더한 메서드는 처음부터 긴 분기만 쓴다.
         int widened = t.Patched.Sum(m => WidenShortBranches(m.Body));
 
-        module.Write(output);
-        var reread = Read(output);
-        var check = Target.Find(reread);
-        if (Version(check) != PatchVersion) throw new InvalidDataException("post_patch_state");
-        if (!check.Patched.Concat(check.Added).All(m => BranchTargetsResolved(m.Body))) throw new InvalidDataException("post_patch_branch");
-        try { ReferencesResolve(output, managedDir); }
-        catch { File.Delete(output); throw; }   // 게임에서 깨질 결과물은 남기지 않는다
+        try {
+            module.Write(output);
+            var reread = Read(output);
+            var check = Target.Find(reread);
+            if (Version(check) != PatchVersion) throw new InvalidDataException("post_patch_state");
+            if (!check.Patched.Concat(check.Added).All(m => BranchTargetsResolved(m.Body))) throw new InvalidDataException("post_patch_branch");
+            ReferencesResolve(output, managedDir);
+        } catch {
+            if (File.Exists(output)) File.Delete(output);   // 반쯤 쓴 파일·게임에서 깨질 결과물은 남기지 않는다
+            throw;
+        }
         return Emit(0, new Dictionary<string, object> { { "ok", true }, { "state", "patched" }, { "patchVersion", PatchVersion }, { "upgraded", version > 0 }, { "sha256", Sha256(output) }, { "inserted", inserted }, { "widenedBranches", widened } });
     }
 
