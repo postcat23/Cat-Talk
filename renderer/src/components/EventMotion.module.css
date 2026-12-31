@@ -56,7 +56,58 @@
 .giftRight .giftImg{animation-duration:.72s;animation-delay:.95s}
 @keyframes hop{0%,100%{transform:translateY(0)}45%{transform:translateY(-12px)}}
 
-/* 움직임 줄이기: 눈은 빼고 막·가랜드·트리·글자·별·전구·선물을 멈춘 채 보여 준다(끝은 EventMotion이 4초 뒤에 지운다) */
+/* ── 신년(사용자 승인 시안 v5, 2026-12-31): 띠(소나무 + 구름) · 일월오봉도 · 족자 '근하신년'. 조각은 1칸 = 1px PNG를 3배로(newyearArt.ts).
+   타임라인(4초, 시안 생성기와 같은 계단 — 값마다 steps(1,end)로 끊는다): 띠 = 처음부터(소나무 가만히, 구름만 2초 주기 3px 위아래),
+   산 0.1~0.55초 아래 24px에서 5단계로 올라옴, 족자 0.45~1.0초 가운데서 6단계로 펼침, 해·달 0.5~2.1초 12단계로 함께 떠오른 뒤 빛,
+   폭포 0.15초마다 흐름, 물결 줄 1.6초 주기 좌우 2칸(이웃 줄 반대)·물마루 말리는 쪽으로 1칸 앞뒤, 3.4~4.0초 페이드(.layer).
+   끝 상태(움직임 줄이기 = 애니메이션 없음)가 기본값이고, 키프레임은 거기까지 오는 길만 적는다 */
+.pix{position:absolute;display:block;image-rendering:pixelated}
+.nyBand{position:absolute;left:50%;transform:translateX(-50%)}
+/* 구름: round(sin) 계단(0 → 아래 3px → 0 → 위 3px → 0), 구름마다 animation-delay로 박자를 어긋나게 */
+.nyCloud{animation:nyCloud 2s steps(1,end) infinite}
+@keyframes nyCloud{0%{transform:none}8.333%{transform:translateY(3px)}41.667%{transform:none}58.333%{transform:translateY(-3px)}91.667%{transform:none}}
+
+.nyGroup{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column}
+/* 해·달 뒤쪽 빛: 원이 다 뜬 2.1초에 켠다(그림 상자 밖으로 번져도 자르지 않게 그림 앞 형제, 그리는 순서로 뒤에 깔린다) */
+.nyGlow{position:absolute;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;filter:blur(9px);animation:nyGlow 2.1s steps(1,end) both}
+@keyframes nyGlow{from{opacity:0}}
+/* 그림 상자: 물결 줄·물마루가 좌우로 밀려 나간 칸은 자른다. 0.1초부터 아래 24px에서 5단계로 올라온다 */
+.nyScene{position:relative;overflow:hidden;animation:nyRise .45s steps(1,end) .1s both}
+@keyframes nyRise{0%{transform:translateY(24px);opacity:0}20%{transform:translateY(19px);opacity:1}40%{transform:translateY(14px)}
+  60%{transform:translateY(10px)}80%{transform:translateY(5px)}100%{transform:none}}
+/* 해·달: 중심 40줄 → 10줄을 12단계(시안처럼 칸 단위로 반올림 — 2~3칸씩)로 함께. 시작 자리는 산 뒤에 다 숨는다 */
+.nyDisc{animation:nyDisc 1.6s steps(1,end) .5s both}
+@keyframes nyDisc{0%{transform:translateY(90px)}8.333%{transform:translateY(84px)}16.667%{transform:translateY(75px)}25%{transform:translateY(66px)}
+  33.333%{transform:translateY(60px)}41.667%{transform:translateY(54px)}50%{transform:translateY(45px)}58.333%{transform:translateY(36px)}
+  66.667%{transform:translateY(30px)}75%{transform:translateY(24px)}83.333%{transform:translateY(15px)}91.667%{transform:translateY(6px)}100%{transform:none}}
+/* 폭포: 흐름 3장 띠를 0.15초마다 한 장씩(--strip = 띠 폭의 음수) */
+.nyFall{position:absolute;background-repeat:no-repeat;image-rendering:pixelated;animation:nyFall .45s steps(3) infinite}
+@keyframes nyFall{to{background-position-x:var(--strip)}}
+/* 물마루: round(cos) 계단으로 말리는 쪽(Fwd = 오른쪽, Back = 왼쪽)으로 3px 앞뒤 */
+.nyCrestFwd{animation:nyCrestFwd 1.6s steps(1,end) infinite}
+.nyCrestBack{animation:nyCrestBack 1.6s steps(1,end) infinite}
+@keyframes nyCrestFwd{0%{transform:translateX(3px)}16.667%{transform:none}33.333%{transform:translateX(-3px)}66.667%{transform:none}83.333%{transform:translateX(3px)}}
+@keyframes nyCrestBack{0%{transform:translateX(-3px)}16.667%{transform:none}33.333%{transform:translateX(3px)}66.667%{transform:none}83.333%{transform:translateX(-3px)}}
+.nyWater{position:absolute;left:0;right:0;bottom:0}
+/* 물결 줄: round(2·sin) 계단(0 → 1 → 2 → 1 → 0 → -1 → -2 → -1 → 0칸), 홀수 줄은 반 주기 늦게(반대 방향) */
+.nyWave{animation:nyWave 1.6s steps(1,end) infinite}
+.nyWaveOdd{animation-delay:-.8s}
+@keyframes nyWave{0%{transform:none}4.022%{transform:translateX(3px)}13.497%{transform:translateX(6px)}36.503%{transform:translateX(3px)}
+  45.978%{transform:none}54.022%{transform:translateX(-3px)}63.497%{transform:translateX(-6px)}86.503%{transform:translateX(-3px)}95.978%{transform:none}}
+/* 족자: 한지·비단은 가운데부터 6단계로 드러나고(폭 56 → 330px, 좌우 대칭이 되게 짝수), 족자봉은 그 양 끝을 따라 바깥으로 밀려난다 */
+.nyScroll{position:relative}
+.nyPaper{animation:nyPaper .55s steps(1,end) .45s both}
+@keyframes nyPaper{0%{clip-path:inset(0 183px);opacity:0}16.667%{clip-path:inset(0 155px);opacity:1}33.333%{clip-path:inset(0 128px)}
+  50%{clip-path:inset(0 101px)}66.667%{clip-path:inset(0 73px)}83.333%{clip-path:inset(0 45px)}100%{clip-path:inset(0 18px)}}
+.nyRollL{animation:nyRollL .55s steps(1,end) .45s both}
+.nyRollR{animation:nyRollR .55s steps(1,end) .45s both}
+@keyframes nyRollL{0%{transform:translateX(165px);opacity:0}16.667%{transform:translateX(137px);opacity:1}33.333%{transform:translateX(110px)}
+  50%{transform:translateX(83px)}66.667%{transform:translateX(55px)}83.333%{transform:translateX(27px)}100%{transform:none}}
+@keyframes nyRollR{0%{transform:translateX(-165px);opacity:0}16.667%{transform:translateX(-137px);opacity:1}33.333%{transform:translateX(-110px)}
+  50%{transform:translateX(-83px)}66.667%{transform:translateX(-55px)}83.333%{transform:translateX(-27px)}100%{transform:none}}
+
+/* 움직임 줄이기: 눈은 빼고 막·가랜드·트리·글자·별·전구·선물을 멈춘 채 보여 준다(끝은 EventMotion이 4초 뒤에 지운다).
+   신년은 다 나온 끝 그림(소나무·구름·해달·산·물·족자)을 멈춘 채 보여 준다 */
 @media (prefers-reduced-motion:reduce){
   .layer,.layer *,.layer::before{animation:none}
   .snow{display:none}

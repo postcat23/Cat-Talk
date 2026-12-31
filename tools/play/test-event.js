@@ -1,4 +1,4 @@
-// 문구 트리거 이벤트(1.0.10) 렌더러 규칙 검증: 활성 기간(매년 11/24~12/25, 양 끝 포함·현지 날짜)·문구 매칭(부분 일치·대소문자 무시)·
+// 문구 트리거 이벤트(1.0.10) 렌더러 규칙 검증: 활성 기간(크리스마스 11/24~12/25·신년 12/26~1/31, 양 끝 포함·현지 날짜)·문구 매칭(부분 일치·대소문자 무시, 신년 '복' 단독·새해 연도)·
 // 10초 쿨다운(재생 중 포함)·토글·플레이 행, 새로 올라온 글 판정(시작 시 기록·옛 글·검색 결과 제외, 로비 바뀌면 기준선 다시).
 // 실제 모듈을 esbuild로 묶어 부른다(test-play.js와 같은 방식). 사용: node tools/play/test-event.js
 const os = require('os');
@@ -40,6 +40,40 @@ check('case-insensitive (MERRY CHRISTMAS / xMaS / XMAS)', ['MERRY CHRISTMAS', 'x
 check('substring inside a sentence', ['다들 메리크리스마스~ 아니 메리 크리스마스!', '트리 만들자', '나무트리장식', 'Happy XMAS eve', '산타할아버지'].every((t) => hit(t) === 'christmas'));
 check('unrelated text -> no trigger', ['안녕하세요', '새해 복 많이', 'merry', 'Christ', '크리스', '선 물'].every((t) => hit(t) === null));
 check('empty text -> no trigger', hit('') === null);
+
+// ── 신년(사용자 명세 2026-12-29): 12/26 ~ 1/31, 문구 15개(부분 일치), '복' 단독, 새해 연도 자동 ──
+const ny = (text, date) => ev.matchEvent(text, date)?.id ?? null;
+const DEC = at(2026, 12, 28), JAN = at(2027, 1, 15);
+check('12/25 23:59 -> christmas, not newyear', ny('새해', at(2026, 12, 25, 23, 59)) === null && ny('선물', at(2026, 12, 25, 23, 59)) === 'christmas');
+check('12/26 00:00 -> newyear on (start inclusive), christmas off', ny('새해', at(2026, 12, 26, 0, 0)) === 'newyear' && ny('선물', at(2026, 12, 26, 0, 0)) === null);
+check('12/31 23:59 and 1/1 00:00 -> on (wraps the year)', ny('새해', at(2026, 12, 31, 23, 59)) === 'newyear' && ny('새해', at(2027, 1, 1, 0, 0)) === 'newyear');
+check('1/31 23:59 -> on (end inclusive)', ny('새해', at(2027, 1, 31, 23, 59)) === 'newyear');
+check('2/1 00:00 -> off', ny('새해', at(2027, 2, 1, 0, 0)) === null);
+check('mid-year (7/1) and 12/25 noon -> off', ny('근하신년', at(2027, 7, 1)) === null && ny('근하신년', at(2027, 12, 25)) === null);
+check('every year (2030-12-30, 2031-01-20) -> on', ny('해돋이', at(2030, 12, 30)) === 'newyear' && ny('해돋이', at(2031, 1, 20)) === 'newyear');
+const NY_PHRASES = ['새해', '새해복', '새복많', '새해 복 많이 받으세요', '복 많이 받으세요', '근하신년', '신년', '해피뉴이어', 'happy new year', 'new year',
+  '카운트다운', '제야', '해돋이', '일출', '새해 소원'];
+const nyDef = ev.EVENTS.find((d) => d.id === 'newyear');
+check('newyear phrases = spec list (15)', !!nyDef && same(nyDef.phrases, NY_PHRASES) && nyDef.effect === 'newyear');
+check('every newyear phrase triggers alone (Dec and Jan)', NY_PHRASES.every((p) => ny(p, DEC) === 'newyear' && ny(p, JAN) === 'newyear'));
+check('case-insensitive (HAPPY NEW YEAR / New Year!)', ['HAPPY NEW YEAR', 'New Year!', 'happy New Year~'].every((t) => ny(t, DEC) === 'newyear'));
+check('substring inside a sentence', ['다들 새해엔 대박', '제야의 종 치러 감', '내일 일출 보러 가자', '카운트다운 시작!', '신년회 언제?'].every((t) => ny(t, JAN) === 'newyear'));
+// '복': 앞뒤가 글자·숫자가 아니면(공백·문장부호·기호·이모지·글 처음/끝) 발동 — 사용자 결정 2026-12-29
+const ALONE = ['복', '복!', '복.', '복 받아', '올해도 복', '(복)', '복~', '복^^', '복🎉', '🧧복', '"복"', '복\n받아'];
+const INSIDE = ['행복', '복수', '복구', '복잡', '행복하자', '복이 많네', '복을 빌어', '만복', '복ㅋㅋ', 'ㅎ복', '복복', '복2', '2복', '중복 금지'];
+check("'복' alone triggers (space/punctuation/symbol/emoji/edges)", ALONE.every((t) => ny(t, DEC) === 'newyear'), ALONE.filter((t) => ny(t, DEC) !== 'newyear').join('|'));
+check("'복' inside a word never triggers (행복·복수·복구·복잡·복이·ㅋ)", INSIDE.every((t) => ny(t, DEC) === null), INSIDE.filter((t) => ny(t, DEC) !== null).join('|'));
+check("'복' alone outside the window -> off", ny('복', at(2027, 3, 3)) === null);
+// 연도: 맞이하는 새해 하나만(12월 → 다음 해, 1월 → 그 해), 앞뒤에 다른 숫자가 붙으면 무시 — 사용자 결정 2026-12-29
+check('newYearOf: 2026-12-28 -> 2027, 2027-01-15 -> 2027, 2027-12-26 -> 2028', ev.newYearOf(DEC) === 2027 && ev.newYearOf(JAN) === 2027
+  && ev.newYearOf(at(2027, 12, 26)) === 2028);
+check('Dec 2026: 2027 / 2027년 / 2027! / 2027-01-01 trigger', ['2027', '2027년', '드디어 2027!', '2027-01-01'].every((t) => ny(t, DEC) === 'newyear'));
+check('Dec 2026: current year 2026 does not trigger (new year only)', ny('2026년 수고했어요', DEC) === null);
+check('Jan 2027: 2027 triggers, 2028 and 2026 do not', ny('2027 화이팅', JAN) === 'newyear' && ny('2028', JAN) === null && ny('2026', JAN) === null);
+check('Dec 2027: 2028 triggers, 2027 does not (reused every year)', ny('2028', at(2027, 12, 30)) === 'newyear' && ny('2027', at(2027, 12, 30)) === null);
+check('digits glued -> no trigger (20271 / 12027 / 020270)', ny('20271', DEC) === null && ny('12027', DEC) === null && ny('번호 020270', DEC) === null);
+check('year outside the window -> off', ny('2027', at(2027, 3, 1)) === null && ny('2027', at(2026, 12, 25)) === null);
+check('christmas window untouched by newyear rules (12/1: 새해·복·2027 -> none)', ['새해', '복', '2027'].every((t) => ny(t, at(2026, 12, 1)) === null));
 
 // ── 쿨다운(10초, 재생 중 포함)·토글 ──
 check('cooldown is 10s (same as warn/praise coalescing)', ev.EVENT_COOLDOWN_MS === 10000);
